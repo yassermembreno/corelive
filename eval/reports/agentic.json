@@ -1,8 +1,8 @@
 {
   "suite": "agentic",
   "status": "passed",
-  "generatedAt": "2026-11-26T21:55:18.371Z",
-  "latencyMs": 6339.548209,
+  "generatedAt": "2026-11-26T22:16:12.002Z",
+  "latencyMs": 4767.969958000001,
   "metrics": {
     "jsonValid": true,
     "claimFidelity": true,
@@ -20,7 +20,7 @@
     "refsAuthorized": true,
     "modelUsed": true,
     "inferredPresent": true,
-    "claimCount": 3,
+    "claimCount": 1,
     "unsupportedClaims": [],
     "rubric": {
       "concise": true,
@@ -165,43 +165,27 @@
           "evidenceRefs": [
             "ev_e_bc"
           ]
-        },
-        {
-          "subjectId": "n_a",
-          "predicate": "IMPORTS",
-          "objectId": "n_c",
-          "evidenceRefs": [
-            "ev_e_ac_imp"
-          ]
-        },
-        {
-          "subjectId": "n_alone",
-          "predicate": "REFERENCES",
-          "objectId": "n_c",
-          "evidenceRefs": [
-            "ev_e_ref"
-          ]
         }
       ],
       "responsibility": {
         "kind": "hypothesis",
-        "text": " gamma is called by beta",
+        "text": "beta calls gamma",
         "evidenceRefs": [
-          "ev_e_bc"
+          "e_bc"
         ]
       },
       "participation": {
         "kind": "hypothesis",
-        "text": " beta calls gamma",
+        "text": "beta is a caller of gamma",
         "evidenceRefs": [
-          "ev_e_bc"
+          "e_bc"
         ]
       },
       "behavior": {
         "kind": "hypothesis",
-        "text": "gamma invokes beta",
+        "text": "gamma is executed in response to beta's call",
         "evidenceRefs": [
-          "ev_e_bc"
+          "ev_n_c"
         ]
       },
       "motivation": null,
@@ -224,7 +208,7 @@
     "meta": {
       "modelUsed": true,
       "promptVersion": "v1",
-      "latencyMs": 3544
+      "latencyMs": 3296
     }
   }
 }

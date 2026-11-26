@@ -13,6 +13,7 @@ CoreLive **certifies** structured `claims` against authorized graph relations:
 - Evidence refs tied to that edge (`edgeId` or `evidenceId` mapped via `evidenceId → Set<edgeId>`)
 - Non-null hypotheses require `evidenceRefs.length >= 1`
 - Citing an edge (or edge-linked evidence) without a covering claim is rejected
+- Claim `evidenceRefs` ⊆ `{edgeId of that relation} ∪ {evidenceIds of that edge}` only — node evidence or other authorized ids cannot back a claim
 
 ## Limitations (explicit)
 

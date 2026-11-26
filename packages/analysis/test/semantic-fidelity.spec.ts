@@ -161,8 +161,139 @@ describe('semantic fidelity', () => {
     );
     expect(result.ok).toBe(false);
     if (!result.ok) {
-      expect(result.reason).toMatch(/belongs to other edge/);
+      expect(result.reason).toMatch(/does not support relation edge/);
     }
+  });
+
+  it('rejects claim that uses only node evidence', () => {
+    const result = validateInferred(
+      {
+        claims: [
+          {
+            subjectId: 'n_b',
+            predicate: 'CALLS',
+            objectId: 'n_c',
+            evidenceRefs: ['ev_n_c'],
+          },
+        ],
+        responsibility: {
+          kind: 'hypothesis',
+          text: 'gamma returns a flag',
+          evidenceRefs: ['ev_n_c'],
+        },
+        participation: null,
+        behavior: null,
+        motivation: null,
+        consequences: [],
+      },
+      authorized,
+      { rationale: null, authorizedRelations: RELATIONS },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(/does not support relation edge/);
+    }
+  });
+
+  it('rejects claim that cites a nodeId as evidenceRef', () => {
+    const result = validateInferred(
+      {
+        claims: [
+          {
+            subjectId: 'n_b',
+            predicate: 'CALLS',
+            objectId: 'n_c',
+            evidenceRefs: ['n_c'],
+          },
+        ],
+        responsibility: {
+          kind: 'hypothesis',
+          text: 'gamma returns a flag',
+          evidenceRefs: ['ev_n_c'],
+        },
+        participation: null,
+        behavior: null,
+        motivation: null,
+        consequences: [],
+      },
+      authorized,
+      { rationale: null, authorizedRelations: RELATIONS },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(/does not support relation edge/);
+    }
+  });
+
+  it('accepts claim with edgeId and edge-linked evidenceId only', () => {
+    const result = validateInferred(
+      {
+        claims: [
+          {
+            subjectId: 'n_b',
+            predicate: 'CALLS',
+            objectId: 'n_c',
+            evidenceRefs: ['e_bc', 'ev_e_bc'],
+          },
+        ],
+        responsibility: {
+          kind: 'hypothesis',
+          text: 'gamma returns a boolean flag',
+          evidenceRefs: ['ev_n_c'],
+        },
+        participation: null,
+        behavior: null,
+        motivation: null,
+        consequences: [],
+      },
+      authorized,
+      { rationale: null, authorizedRelations: RELATIONS },
+    );
+    expect(result.ok).toBe(true);
+  });
+
+  it('checkClaimFidelity rejects node evidence and foreign edge evidence', () => {
+    const nodeEv = checkClaimFidelity(
+      [
+        {
+          subjectId: 'n_b',
+          predicate: 'CALLS',
+          objectId: 'n_c',
+          evidenceRefs: ['ev_n_c'],
+        },
+      ],
+      RELATIONS,
+    );
+    expect(nodeEv.ok).toBe(false);
+    expect(
+      nodeEv.failures.some((f) => f.startsWith('unsupported_claim_evidence:')),
+    ).toBe(true);
+
+    const foreign = checkClaimFidelity(
+      [
+        {
+          subjectId: 'n_b',
+          predicate: 'CALLS',
+          objectId: 'n_c',
+          evidenceRefs: ['ev_e_ac_imp'],
+        },
+      ],
+      RELATIONS,
+    );
+    expect(foreign.ok).toBe(false);
+
+    const ok = checkClaimFidelity(
+      [
+        {
+          subjectId: 'n_b',
+          predicate: 'CALLS',
+          objectId: 'n_c',
+          evidenceRefs: ['e_bc', 'ev_e_bc'],
+        },
+      ],
+      RELATIONS,
+    );
+    expect(ok.ok).toBe(true);
   });
 
   it('rejects ambiguous evidenceId without a disambiguating claim', () => {

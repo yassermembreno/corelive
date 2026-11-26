@@ -124,6 +124,21 @@ export function buildEvidenceToEdgesIndex(
   return index;
 }
 
+/**
+ * Claim evidence must be the relation's edgeId or an evidenceId explicitly
+ * linked to that edge. Node evidence and other authorized ids do not qualify.
+ */
+export function claimEvidenceSupportsEdge(
+  ref: string,
+  edgeId: string,
+  evidenceToEdges: Map<string, Set<string>>,
+): boolean {
+  if (ref === edgeId) {
+    return true;
+  }
+  return evidenceToEdges.get(ref)?.has(edgeId) === true;
+}
+
 function validateHypothesesHaveEvidence(block: InferredBlock): string | null {
   for (const h of hypothesesOf(block)) {
     if (h.evidenceRefs.length < 1) {
@@ -198,15 +213,11 @@ function validateClaims(
       if (!allowed.has(ref)) {
         return `Unauthorized claim evidence ref: ${ref}`;
       }
-      if (authorized.edgeIds.has(ref) && ref !== match.edgeId) {
+      if (
+        !claimEvidenceSupportsEdge(ref, match.edgeId, evidenceToEdges)
+      ) {
         return (
-          `Claim evidence edge ${ref} does not match relation edge ${match.edgeId}`
-        );
-      }
-      const linkedEdges = evidenceToEdges.get(ref);
-      if (linkedEdges && linkedEdges.size > 0 && !linkedEdges.has(match.edgeId)) {
-        return (
-          `Claim evidence ${ref} belongs to other edge(s), not ${match.edgeId}`
+          `Claim evidence ${ref} does not support relation edge ${match.edgeId}`
         );
       }
     }
@@ -427,13 +438,17 @@ export function checkClaimFidelity(
       }
       continue;
     }
+    if (claim.evidenceRefs.length < 1) {
+      failures.push(
+        `missing_evidence:${claim.subjectId}-${claim.predicate}->${claim.objectId}`,
+      );
+      continue;
+    }
     for (const ref of claim.evidenceRefs) {
-      if (ref !== match.edgeId && relations.some((r) => r.edgeId === ref)) {
-        failures.push(`wrong_edge_evidence:${ref}!=${match.edgeId}`);
-      }
-      const linked = evidenceToEdges.get(ref);
-      if (linked && linked.size > 0 && !linked.has(match.edgeId)) {
-        failures.push(`evidence_other_edge:${ref}`);
+      if (!claimEvidenceSupportsEdge(ref, match.edgeId, evidenceToEdges)) {
+        failures.push(
+          `unsupported_claim_evidence:${ref}!->${match.edgeId}`,
+        );
       }
     }
   }

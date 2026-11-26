@@ -52,6 +52,7 @@ export {
   parseModelJson,
   relationsFromObserved,
   buildEvidenceToEdgesIndex,
+  claimEvidenceSupportsEdge,
   checkClaimFidelity,
   checkSemanticFidelity,
   computeEvidenceCoverage,
