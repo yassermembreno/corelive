@@ -1,8 +1,8 @@
 {
   "suite": "agentic",
   "status": "passed",
-  "generatedAt": "2026-11-26T22:16:12.002Z",
-  "latencyMs": 4767.969958000001,
+  "generatedAt": "2026-12-01T14:29:07.074Z",
+  "latencyMs": 2039.4512089999998,
   "metrics": {
     "jsonValid": true,
     "claimFidelity": true,
@@ -13,8 +13,8 @@
       "note": "Limited free-text signals; not a guarantee of narrative fidelity."
     },
     "evidenceCoverage": {
-      "hypothesisCount": 3,
-      "withEvidence": 3,
+      "hypothesisCount": 2,
+      "withEvidence": 2,
       "ratio": 1
     },
     "refsAuthorized": true,
@@ -176,18 +176,12 @@
       },
       "participation": {
         "kind": "hypothesis",
-        "text": "beta is a caller of gamma",
+        "text": "beta CALLS gamma",
         "evidenceRefs": [
-          "e_bc"
+          "ev_e_bc"
         ]
       },
-      "behavior": {
-        "kind": "hypothesis",
-        "text": "gamma is executed in response to beta's call",
-        "evidenceRefs": [
-          "ev_n_c"
-        ]
-      },
+      "behavior": null,
       "motivation": null,
       "consequences": []
     },
@@ -208,7 +202,7 @@
     "meta": {
       "modelUsed": true,
       "promptVersion": "v1",
-      "latencyMs": 3296
+      "latencyMs": 1893
     }
   }
 }

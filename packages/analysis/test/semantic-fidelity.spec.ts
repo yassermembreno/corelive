@@ -1,8 +1,10 @@
 import { EdgeType } from '@corelive/domain';
 import { describe, expect, it } from 'vitest';
 
+import { applyClaimDerivedNarrative } from '../src/specialist/claim-narrative.js';
 import {
   checkClaimFidelity,
+  validateClaimsAgainstGraph,
   validateInferred,
   type AuthorizedRelation,
 } from '../src/specialist/output-validator.js';
@@ -165,6 +167,40 @@ describe('semantic fidelity', () => {
     }
   });
 
+  it('rejects claim A CALLS B backed only by node A evidence', () => {
+    const authWithNodeA = {
+      ...authorized,
+      evidenceIds: new Set([...authorized.evidenceIds, 'ev_n_b']),
+    };
+    const result = validateInferred(
+      {
+        claims: [
+          {
+            subjectId: 'n_b',
+            predicate: 'CALLS',
+            objectId: 'n_c',
+            evidenceRefs: ['ev_n_b'],
+          },
+        ],
+        responsibility: {
+          kind: 'hypothesis',
+          text: 'beta exists',
+          evidenceRefs: ['ev_n_b'],
+        },
+        participation: null,
+        behavior: null,
+        motivation: null,
+        consequences: [],
+      },
+      authWithNodeA,
+      { rationale: null, authorizedRelations: RELATIONS },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(/does not support relation edge/);
+    }
+  });
+
   it('rejects claim that uses only node evidence', () => {
     const result = validateInferred(
       {
@@ -193,6 +229,47 @@ describe('semantic fidelity', () => {
     if (!result.ok) {
       expect(result.reason).toMatch(/does not support relation edge/);
     }
+  });
+
+  it('rejects claim with empty evidenceRefs', () => {
+    const result = validateInferred(
+      {
+        claims: [
+          {
+            subjectId: 'n_b',
+            predicate: 'CALLS',
+            objectId: 'n_c',
+            evidenceRefs: [],
+          },
+        ],
+        responsibility: null,
+        participation: null,
+        behavior: null,
+        motivation: null,
+        consequences: [],
+      },
+      authorized,
+      { rationale: null, authorizedRelations: RELATIONS },
+    );
+    expect(result.ok).toBe(false);
+    if (!result.ok) {
+      expect(result.reason).toMatch(/requires evidenceRefs/);
+    }
+    const fidelity = checkClaimFidelity(
+      [
+        {
+          subjectId: 'n_b',
+          predicate: 'CALLS',
+          objectId: 'n_c',
+          evidenceRefs: [],
+        },
+      ],
+      RELATIONS,
+    );
+    expect(fidelity.ok).toBe(false);
+    expect(
+      fidelity.failures.some((f) => f.startsWith('missing_evidence:')),
+    ).toBe(true);
   });
 
   it('rejects claim that cites a nodeId as evidenceRef', () => {
@@ -362,8 +439,26 @@ describe('semantic fidelity', () => {
     expect(result.ok).toBe(true);
   });
 
-  it('accepts faithful claims; contradictory free text is not auto-rejected (documented limit)', () => {
-    const result = validateInferred(
+  it('validateClaimsAgainstGraph is shared by runtime and checkClaimFidelity', () => {
+    const claims = [
+      {
+        subjectId: 'n_b' as const,
+        predicate: 'CALLS' as const,
+        objectId: 'n_c' as const,
+        evidenceRefs: ['ev_n_c'],
+      },
+    ];
+    const shared = validateClaimsAgainstGraph(claims, RELATIONS);
+    expect(shared.ok).toBe(false);
+    const fidelity = checkClaimFidelity(claims, RELATIONS);
+    expect(fidelity.ok).toBe(false);
+    if (!shared.ok) {
+      expect(fidelity.failures).toEqual(shared.failures.map((f) => f.key));
+    }
+  });
+
+  it('applyClaimDerivedNarrative replaces inverted LLM participation with claim text', () => {
+    const validated = validateInferred(
       {
         claims: [
           {
@@ -379,24 +474,56 @@ describe('semantic fidelity', () => {
           evidenceRefs: ['ev_n_c'],
         },
         participation: {
-          // Contradicts the graph in prose, but claims are correct.
-          // Validator certifies claims only — free text is not invalidated here.
           kind: 'hypothesis',
           text: 'gamma calls beta',
           evidenceRefs: ['e_bc'],
         },
-        behavior: null,
+        behavior: {
+          kind: 'hypothesis',
+          text: 'gamma invokes beta at runtime',
+          evidenceRefs: ['e_bc'],
+        },
         motivation: null,
         consequences: [],
       },
       authorized,
       { rationale: null, authorizedRelations: RELATIONS },
     );
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(result.value.claims[0]?.subjectId).toBe('n_b');
-      expect(result.value.participation?.text).toMatch(/gamma calls beta/);
+    expect(validated.ok).toBe(true);
+    if (!validated.ok) {
+      return;
     }
+    const nameById = new Map([
+      ['n_b', 'beta'],
+      ['n_c', 'gamma'],
+    ]);
+    const rewritten = applyClaimDerivedNarrative(validated.value, nameById);
+    expect(rewritten.participation?.text).toBe('beta CALLS gamma');
+    expect(rewritten.participation?.evidenceRefs).toEqual(['e_bc', 'ev_e_bc']);
+    expect(rewritten.behavior).toBeNull();
+    expect(rewritten.responsibility?.text).toMatch(/boolean flag/);
+    expect(rewritten.claims[0]?.subjectId).toBe('n_b');
+  });
+
+  it('applyClaimDerivedNarrative leaves non-relational blocks unchanged', () => {
+    const block = {
+      claims: [],
+      responsibility: {
+        kind: 'hypothesis' as const,
+        text: 'gamma returns a boolean',
+        evidenceRefs: ['ev_n_c'],
+      },
+      participation: null,
+      behavior: {
+        kind: 'hypothesis' as const,
+        text: 'pure computation',
+        evidenceRefs: ['ev_n_c'],
+      },
+      motivation: null,
+      consequences: [],
+    };
+    const out = applyClaimDerivedNarrative(block, new Map([['n_c', 'gamma']]));
+    expect(out).toEqual(block);
   });
 
   it('accepts faithful claim with aligned hypothesis', () => {

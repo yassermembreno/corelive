@@ -4,6 +4,7 @@ import { fileURLToPath } from 'node:url';
 
 import type { InferredBlock } from '../contracts/analysis-report.js';
 import type { AnalysisLogger } from '../logging.js';
+import { applyClaimDerivedNarrative } from './claim-narrative.js';
 import {
   LanguageModelError,
   LanguageModelTimeoutError,
@@ -49,6 +50,7 @@ export class ExplanationSpecialist {
     promptPayload: Record<string, unknown>;
     authorizedIds: AuthorizedIds;
     authorizedRelations: readonly AuthorizedRelation[];
+    nameById: ReadonlyMap<string, string>;
     rationale: string | null;
     timeoutMs: number;
   }): Promise<SpecialistResult> {
@@ -95,8 +97,12 @@ export class ExplanationSpecialist {
             latencyMs: Date.now() - started,
           };
         }
+        const inferred = applyClaimDerivedNarrative(
+          validated.value,
+          input.nameById,
+        );
         return {
-          inferred: validated.value,
+          inferred,
           modelUsed: true,
           promptVersion: PROMPT_VERSION,
           result: 'ok',

@@ -68,10 +68,21 @@ export function sanitizeInferredRaw(
   if (options.rationale === null) {
     copy.motivation = null;
   }
-  if (!('consequences' in copy)) {
+  // Models often omit nullable fields; treat missing as null (do not invent text).
+  for (const key of [
+    'responsibility',
+    'participation',
+    'behavior',
+    'motivation',
+  ] as const) {
+    if (!(key in copy) || copy[key] === undefined) {
+      copy[key] = null;
+    }
+  }
+  if (!('consequences' in copy) || copy.consequences === undefined) {
     copy.consequences = [];
   }
-  if (!('claims' in copy)) {
+  if (!('claims' in copy) || copy.claims === undefined) {
     copy.claims = [];
   }
   return copy;
@@ -148,37 +159,71 @@ function validateHypothesesHaveEvidence(block: InferredBlock): string | null {
   return null;
 }
 
-function validateClaims(
+export type ClaimGraphFailure = {
+  /** Compact key for eval metrics (e.g. inverted:a-CALLS->b). */
+  key: string;
+  /** Human-readable reason for runtime validation. */
+  message: string;
+};
+
+function claimTripleKey(claim: RelationClaim): string {
+  return `${claim.subjectId}-${claim.predicate}->${claim.objectId}`;
+}
+
+/**
+ * Shared claim↔graph validator used by runtime (`validateInferred`) and eval
+ * (`checkClaimFidelity`). Evidence must be the matched edgeId or an evidenceId
+ * linked to that edge — never node-only or foreign-edge refs.
+ */
+export function validateClaimsAgainstGraph(
   claims: RelationClaim[],
   relations: readonly AuthorizedRelation[],
-  authorized: AuthorizedIds,
-  evidenceToEdges: Map<string, Set<string>>,
-): string | null {
-  const allowed = new Set<string>([
-    ...authorized.nodeIds,
-    ...authorized.edgeIds,
-    ...authorized.evidenceIds,
-  ]);
+  authorized?: AuthorizedIds,
+): { ok: true } | { ok: false; failures: ClaimGraphFailure[] } {
+  const evidenceToEdges = buildEvidenceToEdgesIndex(relations);
+  const failures: ClaimGraphFailure[] = [];
   const byTriple = new Set(
     relations.map((r) => relationKey(r.sourceId, r.type, r.targetId)),
   );
+  const allowed = authorized
+    ? new Set<string>([
+        ...authorized.nodeIds,
+        ...authorized.edgeIds,
+        ...authorized.evidenceIds,
+      ])
+    : null;
 
   for (const claim of claims) {
-    if (!authorized.nodeIds.has(claim.subjectId)) {
-      return `Unauthorized claim subjectId: ${claim.subjectId}`;
-    }
-    if (!authorized.nodeIds.has(claim.objectId)) {
-      return `Unauthorized claim objectId: ${claim.objectId}`;
+    const triple = claimTripleKey(claim);
+
+    if (authorized) {
+      if (!authorized.nodeIds.has(claim.subjectId)) {
+        failures.push({
+          key: `unauthorized_subject:${claim.subjectId}`,
+          message: `Unauthorized claim subjectId: ${claim.subjectId}`,
+        });
+        continue;
+      }
+      if (!authorized.nodeIds.has(claim.objectId)) {
+        failures.push({
+          key: `unauthorized_object:${claim.objectId}`,
+          message: `Unauthorized claim objectId: ${claim.objectId}`,
+        });
+        continue;
+      }
     }
 
     const match = findMatchingRelation(claim, relations);
     if (!match) {
       const inverted = findInvertedRelation(claim, relations);
       if (inverted) {
-        return (
-          `Inverted relation claim: ${claim.subjectId} ${claim.predicate} ${claim.objectId} ` +
-          `(graph has ${inverted.sourceId} ${inverted.type} ${inverted.targetId})`
-        );
+        failures.push({
+          key: `inverted:${triple}`,
+          message:
+            `Inverted relation claim: ${claim.subjectId} ${claim.predicate} ${claim.objectId} ` +
+            `(graph has ${inverted.sourceId} ${inverted.type} ${inverted.targetId})`,
+        });
+        continue;
       }
       const sameEndpoints = relations.find(
         (r) =>
@@ -186,15 +231,21 @@ function validateClaims(
           (r.sourceId === claim.objectId && r.targetId === claim.subjectId),
       );
       if (sameEndpoints && sameEndpoints.type !== claim.predicate) {
-        return (
-          `Relation type mismatch: claimed ${claim.predicate} but graph has ` +
-          `${sameEndpoints.sourceId} ${sameEndpoints.type} ${sameEndpoints.targetId}`
-        );
+        failures.push({
+          key: `missing:${triple}`,
+          message:
+            `Relation type mismatch: claimed ${claim.predicate} but graph has ` +
+            `${sameEndpoints.sourceId} ${sameEndpoints.type} ${sameEndpoints.targetId}`,
+        });
+        continue;
       }
-      return (
-        `Unsupported relation claim: ${claim.subjectId} ${claim.predicate} ${claim.objectId} ` +
-        `(no matching authorized edge)`
-      );
+      failures.push({
+        key: `missing:${triple}`,
+        message:
+          `Unsupported relation claim: ${claim.subjectId} ${claim.predicate} ${claim.objectId} ` +
+          `(no matching authorized edge)`,
+      });
+      continue;
     }
 
     if (
@@ -202,28 +253,39 @@ function validateClaims(
         relationKey(claim.subjectId, claim.predicate, claim.objectId),
       )
     ) {
-      return `Claim not in authorized graph: ${claim.subjectId} ${claim.predicate} ${claim.objectId}`;
+      failures.push({
+        key: `missing:${triple}`,
+        message: `Claim not in authorized graph: ${claim.subjectId} ${claim.predicate} ${claim.objectId}`,
+      });
+      continue;
     }
 
     if (claim.evidenceRefs.length < 1) {
-      return `Relation claim requires evidenceRefs for ${claim.subjectId} ${claim.predicate} ${claim.objectId}`;
+      failures.push({
+        key: `missing_evidence:${triple}`,
+        message: `Relation claim requires evidenceRefs for ${claim.subjectId} ${claim.predicate} ${claim.objectId}`,
+      });
+      continue;
     }
 
     for (const ref of claim.evidenceRefs) {
-      if (!allowed.has(ref)) {
-        return `Unauthorized claim evidence ref: ${ref}`;
+      if (allowed && !allowed.has(ref)) {
+        failures.push({
+          key: `unauthorized_evidence:${ref}`,
+          message: `Unauthorized claim evidence ref: ${ref}`,
+        });
+        continue;
       }
-      if (
-        !claimEvidenceSupportsEdge(ref, match.edgeId, evidenceToEdges)
-      ) {
-        return (
-          `Claim evidence ${ref} does not support relation edge ${match.edgeId}`
-        );
+      if (!claimEvidenceSupportsEdge(ref, match.edgeId, evidenceToEdges)) {
+        failures.push({
+          key: `unsupported_claim_evidence:${ref}!->${match.edgeId}`,
+          message: `Claim evidence ${ref} does not support relation edge ${match.edgeId}`,
+        });
       }
     }
   }
 
-  return null;
+  return failures.length === 0 ? { ok: true } : { ok: false, failures };
 }
 
 /**
@@ -339,14 +401,13 @@ export function validateInferred(
   const evidenceToEdges = buildEvidenceToEdgesIndex(relations);
 
   if (relations.length > 0 || value.claims.length > 0) {
-    const claimError = validateClaims(
+    const claimCheck = validateClaimsAgainstGraph(
       value.claims,
       relations,
       authorized,
-      evidenceToEdges,
     );
-    if (claimError) {
-      return { ok: false, reason: claimError };
+    if (!claimCheck.ok) {
+      return { ok: false, reason: claimCheck.failures[0]!.message };
     }
     const coverageError = validateRelationalRefCoverage(
       value,
@@ -416,43 +477,20 @@ export function relationsFromObserved(observed: {
 
 /**
  * Check structured claims against authorized relations (eval claimFidelity).
+ * Delegates to {@link validateClaimsAgainstGraph} — same rules as runtime.
  */
 export function checkClaimFidelity(
   claims: RelationClaim[],
   relations: readonly AuthorizedRelation[],
 ): { ok: boolean; failures: string[] } {
-  const failures: string[] = [];
-  const evidenceToEdges = buildEvidenceToEdgesIndex(relations);
-  for (const claim of claims) {
-    const match = findMatchingRelation(claim, relations);
-    if (!match) {
-      const inverted = findInvertedRelation(claim, relations);
-      if (inverted) {
-        failures.push(
-          `inverted:${claim.subjectId}-${claim.predicate}->${claim.objectId}`,
-        );
-      } else {
-        failures.push(
-          `missing:${claim.subjectId}-${claim.predicate}->${claim.objectId}`,
-        );
-      }
-      continue;
-    }
-    if (claim.evidenceRefs.length < 1) {
-      failures.push(
-        `missing_evidence:${claim.subjectId}-${claim.predicate}->${claim.objectId}`,
-      );
-      continue;
-    }
-    for (const ref of claim.evidenceRefs) {
-      if (!claimEvidenceSupportsEdge(ref, match.edgeId, evidenceToEdges)) {
-        failures.push(
-          `unsupported_claim_evidence:${ref}!->${match.edgeId}`,
-        );
-      }
-    }
+  const result = validateClaimsAgainstGraph(claims, relations);
+  if (result.ok) {
+    return { ok: true, failures: [] };
   }
-  return { ok: failures.length === 0, failures };
+  return {
+    ok: false,
+    failures: result.failures.map((f) => f.key),
+  };
 }
 
 /** @deprecated Use checkClaimFidelity — kept as alias for existing imports. */

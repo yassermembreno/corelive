@@ -48,6 +48,7 @@ export { OllamaAdapter } from './specialist/ollama-adapter.js';
 export type { LanguageModel } from './specialist/language-model.js';
 export {
   validateInferred,
+  validateClaimsAgainstGraph,
   sanitizeInferredRaw,
   parseModelJson,
   relationsFromObserved,
@@ -58,6 +59,7 @@ export {
   computeEvidenceCoverage,
   type AuthorizedRelation,
 } from './specialist/output-validator.js';
+export { applyClaimDerivedNarrative } from './specialist/claim-narrative.js';
 export {
   consoleAnalysisLogger,
   silentAnalysisLogger,

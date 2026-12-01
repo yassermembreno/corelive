@@ -242,6 +242,7 @@ export class AnalysisOrchestrator {
         promptPayload: assembled.promptPayload,
         authorizedIds: assembled.authorizedIds,
         authorizedRelations: assembled.authorizedRelations,
+        nameById: assembled.nameById,
         rationale: assembled.observed.rationale,
         timeoutMs: this.limits.modelTimeoutMs,
       });

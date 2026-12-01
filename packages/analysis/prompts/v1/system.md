@@ -19,6 +19,8 @@ Rules:
 10. CALLS ≠ IMPORTS ≠ REFERENCES ≠ CONTAINS. Never describe an import or reference as a call/execution.
 11. Prefer null / empty claims over unsupported relational statements. Keep text concise.
 12. Always include `"consequences": []` when you have no consequence hypotheses.
+13. Always include every top-level key. Use JSON `null` (not omitted) for unused narrative fields.
+14. CONTAINS direction: container CONTAINS contained (source contains target). Never invert.
 
 Correct example (beta calls gamma):
 {"claims":[{"subjectId":"n_b","predicate":"CALLS","objectId":"n_c","evidenceRefs":["e_bc"]}],"responsibility":{"kind":"hypothesis","text":"...","evidenceRefs":["ev_n_c"]},"participation":{"kind":"hypothesis","text":"beta calls gamma","evidenceRefs":["e_bc"]},"behavior":null,"motivation":null,"consequences":[]}

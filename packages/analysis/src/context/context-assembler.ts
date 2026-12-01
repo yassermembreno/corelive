@@ -17,6 +17,8 @@ export type AssembledContext = {
   derived: DerivedBlock;
   authorizedIds: AuthorizedIds;
   authorizedRelations: AuthorizedRelation[];
+  /** Display names for authorized node ids (seed + reaches); fallback to id. */
+  nameById: Map<string, string>;
   promptPayload: Record<string, unknown>;
 };
 
@@ -71,6 +73,35 @@ function collectAuthorized(
   return { nodeIds, edgeIds, evidenceIds };
 }
 
+function collectNameById(
+  observed: ObservedBlock,
+  derived: DerivedBlock,
+): Map<string, string> {
+  const nameById = new Map<string, string>();
+  nameById.set(observed.node.id, observed.node.name);
+
+  const reaches: TypedReach[] = [];
+  if (derived.explain) {
+    reaches.push(...derived.explain.callers);
+    for (const list of Object.values(derived.explain.outgoingByType)) {
+      reaches.push(...list);
+    }
+  }
+  if (derived.impact) {
+    reaches.push(
+      ...derived.impact.structuralConsumers,
+      ...derived.impact.moduleBindings,
+      ...derived.impact.references,
+    );
+  }
+  for (const r of reaches) {
+    if (!nameById.has(r.nodeId)) {
+      nameById.set(r.nodeId, r.name);
+    }
+  }
+  return nameById;
+}
+
 function limitDerived(derived: DerivedBlock, limits: AnalysisLimits): DerivedBlock {
   const trimReaches = (items: TypedReach[]) => take(items, limits.maxNodes);
 
@@ -118,6 +149,7 @@ export function assembleContext(
   const limitedDerived = limitDerived(derived, limits);
   const authorizedIds = collectAuthorized(limitedObserved, limitedDerived);
   const authorizedRelations = relationsFromObserved(limitedObserved);
+  const nameById = collectNameById(limitedObserved, limitedDerived);
 
   const promptPayload = {
     notice:
@@ -149,6 +181,7 @@ export function assembleContext(
     derived: limitedDerived,
     authorizedIds,
     authorizedRelations,
+    nameById,
     promptPayload,
   };
 }
