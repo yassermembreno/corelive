@@ -62,15 +62,18 @@ pnpm exec tsx examples/consume-analysis.ts
 ## CLI
 
 ```bash
+corelive query who-calls|dependencies|dependents|path|evidence <symbol> [--json] [--debug] [--repo path]
 corelive explain <symbol> [--snapshot id] [--json] [--no-model] [--repo path] [--debug]
 corelive analyze impact <symbol> [--snapshot id] [--depth n] [--type EdgeType] [--json] [--no-model] [--repo path] [--debug]
 ```
 
-- Default: human-readable Spanish report (`presentReport`).
-- `--json`: emit `AnalysisReport` only (no `sourceEvidence` field).
-- `--repo`: explicit repository root for verified source excerpts.
+- Default: human-readable Spanish (`query-presenter` / `presentReport`).
+- `--json`: structured payloads (`NeighborQueryResult` / `AnalysisReport`). Analysis JSON never includes `sourceEvidence`.
+- `--repo`: explicit repository root for verified source excerpts (analysis + `query evidence`).
 - `--debug`: include Graphify ids and technical limitation messages.
 - `--no-model` exercises deterministic infrastructure. It does **not** demonstrate the agentic specialist.
+
+`derived.explain` is **additively** extended with `moduleBindings` and `references` (default `[]`) for incoming IMPORTS/REFERENCES parity with impact. Existing `callers` remains.
 
 See [`docs/analysis/human-readable-report.md`](analysis/human-readable-report.md).
 

@@ -6,10 +6,7 @@ import { spawn } from 'node:child_process';
 import { Command } from 'commander';
 import {
   IndexRepository,
-  SnapshotQueryService,
-  type QueryError,
 } from '@corelive/core-engine';
-import { EdgeType, type Evidence, type GraphNode } from '@corelive/domain';
 import {
   GRAPHIFYY_PACKAGE,
   GRAPHIFYY_PIN,
@@ -21,6 +18,14 @@ import { SqliteGraphRepository } from '@corelive/storage-sqlite';
 import { argvForCommander } from './argv-for-commander.js';
 import { resolveUserPath } from './resolve-user-path.js';
 import { runAnalysisCli, type AnalysisCliOpts } from './run-analysis-cli.js';
+import {
+  runDependencies,
+  runDependents,
+  runEvidence,
+  runPath,
+  runWhoCalls,
+  type QueryCliOpts,
+} from './query-cli.js';
 
 function resolveDataDir(): string {
   return (
@@ -201,233 +206,6 @@ async function indexRepository(
   }
 }
 
-function formatLocation(node: GraphNode): string {
-  const { filePath, startLine, endLine } = node.location;
-  if (startLine != null && endLine != null && startLine !== endLine) {
-    return `${filePath}:${startLine}-${endLine}`;
-  }
-  if (startLine != null) {
-    return `${filePath}:${startLine}`;
-  }
-  return filePath;
-}
-
-function formatEvidenceBrief(evidence: Evidence[]): string {
-  if (evidence.length === 0) {
-    return '(none)';
-  }
-  return evidence
-    .map((e) => {
-      const loc = e.location ? ` ${e.location}` : '';
-      const file = e.filePath ? ` ${e.filePath}` : '';
-      return `${e.origin}${file}${loc}`.trim();
-    })
-    .join('; ');
-}
-
-function printQueryError(error: QueryError): void {
-  switch (error.code) {
-    case 'SNAPSHOT_NOT_FOUND':
-      console.error(
-        error.snapshotId
-          ? `SNAPSHOT_NOT_FOUND: ${error.snapshotId}`
-          : 'SNAPSHOT_NOT_FOUND: no snapshots in database',
-      );
-      break;
-    case 'SYMBOL_NOT_FOUND':
-      console.error(`SYMBOL_NOT_FOUND: ${error.symbol}`);
-      break;
-    case 'SYMBOL_AMBIGUOUS':
-      console.error(`SYMBOL_AMBIGUOUS: ${error.symbol}`);
-      for (const c of error.candidates) {
-        const loc = c.location.filePath;
-        const line =
-          c.location.startLine != null ? `:${c.location.startLine}` : '';
-        console.error(`  - ${c.name} (${c.id}) ${loc}${line}`);
-      }
-      break;
-  }
-}
-
-function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
-  if (!raw) {
-    return undefined;
-  }
-  const values = raw.split(',').map((v) => v.trim()).filter(Boolean);
-  const valid = new Set(Object.values(EdgeType));
-  for (const value of values) {
-    if (!valid.has(value as EdgeType)) {
-      throw new Error(
-        `INVALID_EDGE_TYPE: ${value} (expected one of ${[...valid].join(', ')})`,
-      );
-    }
-  }
-  return values as EdgeType[];
-}
-
-type QuerySharedOpts = {
-  snapshot?: string;
-  type?: string;
-};
-
-async function withQueryService<T>(
-  run: (service: SnapshotQueryService) => Promise<T>,
-): Promise<T> {
-  const repo = new SqliteGraphRepository(resolveDbPath());
-  try {
-    return await run(new SnapshotQueryService(repo));
-  } finally {
-    repo.close();
-  }
-}
-
-async function runWhoCalls(symbol: string, opts: QuerySharedOpts): Promise<number> {
-  return withQueryService(async (service) => {
-    const result = await service.whoCalls(symbol, {
-      snapshotId: opts.snapshot,
-    });
-    if (!result.ok) {
-      printQueryError(result.error);
-      return 1;
-    }
-    console.log(`Snapshot: ${result.value.snapshotId}`);
-    console.log(`Symbol: ${result.value.symbol.name} (${result.value.symbol.id})`);
-    console.log(`Callers: ${result.value.hits.length}`);
-    for (const hit of result.value.hits) {
-      console.log(
-        `  - ${hit.node.name} (${hit.node.id}) ${formatLocation(hit.node)} [${hit.edge.type}] evidence=${formatEvidenceBrief(hit.edge.evidence)}`,
-      );
-    }
-    return 0;
-  });
-}
-
-async function runDependents(symbol: string, opts: QuerySharedOpts): Promise<number> {
-  let edgeTypes: EdgeType[] | undefined;
-  try {
-    edgeTypes = parseEdgeTypes(opts.type);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    return 1;
-  }
-
-  return withQueryService(async (service) => {
-    const result = await service.dependents(symbol, {
-      snapshotId: opts.snapshot,
-      edgeTypes,
-    });
-    if (!result.ok) {
-      printQueryError(result.error);
-      return 1;
-    }
-    console.log(`Snapshot: ${result.value.snapshotId}`);
-    console.log(`Symbol: ${result.value.symbol.name} (${result.value.symbol.id})`);
-    console.log(`Dependents: ${result.value.hits.length}`);
-    for (const hit of result.value.hits) {
-      console.log(
-        `  - ${hit.node.name} (${hit.node.id}) ${formatLocation(hit.node)} [${hit.edge.type}]`,
-      );
-    }
-    return 0;
-  });
-}
-
-async function runDependencies(symbol: string, opts: QuerySharedOpts): Promise<number> {
-  let edgeTypes: EdgeType[] | undefined;
-  try {
-    edgeTypes = parseEdgeTypes(opts.type);
-  } catch (error) {
-    console.error(error instanceof Error ? error.message : String(error));
-    return 1;
-  }
-
-  return withQueryService(async (service) => {
-    const result = await service.dependencies(symbol, {
-      snapshotId: opts.snapshot,
-      edgeTypes,
-    });
-    if (!result.ok) {
-      printQueryError(result.error);
-      return 1;
-    }
-    console.log(`Snapshot: ${result.value.snapshotId}`);
-    console.log(`Symbol: ${result.value.symbol.name} (${result.value.symbol.id})`);
-    console.log(`Dependencies: ${result.value.hits.length}`);
-    for (const hit of result.value.hits) {
-      console.log(
-        `  - ${hit.node.name} (${hit.node.id}) ${formatLocation(hit.node)} [${hit.edge.type}]`,
-      );
-    }
-    return 0;
-  });
-}
-
-async function runPath(from: string, to: string, opts: QuerySharedOpts): Promise<number> {
-  return withQueryService(async (service) => {
-    const result = await service.path(from, to, {
-      snapshotId: opts.snapshot,
-    });
-    if (!result.ok) {
-      printQueryError(result.error);
-      return 1;
-    }
-
-    console.log(`Snapshot: ${result.value.snapshotId}`);
-    console.log(
-      `From: ${result.value.from.name} (${result.value.from.id})`,
-    );
-    console.log(`To: ${result.value.to.name} (${result.value.to.id})`);
-
-    if (result.value.path.status === 'no_path') {
-      console.error(`NO_PATH: ${result.value.path.reason}`);
-      return 2;
-    }
-
-    console.log(`Path length: ${result.value.path.edges.length}`);
-    for (let i = 0; i < result.value.path.nodes.length; i += 1) {
-      const node = result.value.path.nodes[i]!;
-      const edge = result.value.path.edges[i];
-      if (edge) {
-        console.log(
-          `  ${node.name} (${node.id}) -[${edge.type}]->`,
-        );
-      } else {
-        console.log(`  ${node.name} (${node.id})`);
-      }
-    }
-    return 0;
-  });
-}
-
-async function runEvidence(symbol: string, opts: QuerySharedOpts): Promise<number> {
-  return withQueryService(async (service) => {
-    const result = await service.evidence(symbol, {
-      snapshotId: opts.snapshot,
-    });
-    if (!result.ok) {
-      printQueryError(result.error);
-      return 1;
-    }
-
-    const { evidence, snapshotId } = result.value;
-    console.log(`Snapshot: ${snapshotId}`);
-    console.log(
-      `Symbol: ${evidence.node.name} (${evidence.node.id}) ${formatLocation(evidence.node)}`,
-    );
-    console.log(`Node evidence: ${evidence.nodeEvidence.length}`);
-    for (const e of evidence.nodeEvidence) {
-      console.log(`  - ${formatEvidenceBrief([e])}`);
-    }
-    console.log(`Incident edges: ${evidence.incidentEdges.length}`);
-    for (const item of evidence.incidentEdges) {
-      console.log(
-        `  - [${item.edge.type}] ${item.edge.source} → ${item.edge.target} evidence=${formatEvidenceBrief(item.evidence)}`,
-      );
-    }
-    return 0;
-  });
-}
-
 const program = new Command();
 
 program
@@ -477,8 +255,10 @@ query
   .description('Incoming CALLS edges (who calls the symbol)')
   .argument('<symbol>', 'Node id or exact Graphify name')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
-  .action(async (symbol: string, opts: QuerySharedOpts) => {
-    process.exitCode = await runWhoCalls(symbol, opts);
+  .option('--json', 'Emit structured query JSON')
+  .option('--debug', 'Include Graphify ids')
+  .action(async (symbol: string, opts: QueryCliOpts) => {
+    process.exitCode = await runWhoCalls(symbol, opts, resolveDbPath());
   });
 
 query
@@ -487,8 +267,10 @@ query
   .argument('<symbol>', 'Node id or exact Graphify name')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
   .option('--type <EdgeType>', 'Comma-separated EdgeType filter')
-  .action(async (symbol: string, opts: QuerySharedOpts) => {
-    process.exitCode = await runDependents(symbol, opts);
+  .option('--json', 'Emit structured query JSON')
+  .option('--debug', 'Include Graphify ids')
+  .action(async (symbol: string, opts: QueryCliOpts) => {
+    process.exitCode = await runDependents(symbol, opts, resolveDbPath());
   });
 
 query
@@ -497,8 +279,10 @@ query
   .argument('<symbol>', 'Node id or exact Graphify name')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
   .option('--type <EdgeType>', 'Comma-separated EdgeType filter')
-  .action(async (symbol: string, opts: QuerySharedOpts) => {
-    process.exitCode = await runDependencies(symbol, opts);
+  .option('--json', 'Emit structured query JSON')
+  .option('--debug', 'Include Graphify ids')
+  .action(async (symbol: string, opts: QueryCliOpts) => {
+    process.exitCode = await runDependencies(symbol, opts, resolveDbPath());
   });
 
 query
@@ -507,8 +291,10 @@ query
   .argument('<from>', 'Source symbol')
   .argument('<to>', 'Target symbol')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
-  .action(async (from: string, to: string, opts: QuerySharedOpts) => {
-    process.exitCode = await runPath(from, to, opts);
+  .option('--json', 'Emit structured query JSON')
+  .option('--debug', 'Include Graphify ids')
+  .action(async (from: string, to: string, opts: QueryCliOpts) => {
+    process.exitCode = await runPath(from, to, opts, resolveDbPath());
   });
 
 query
@@ -516,8 +302,14 @@ query
   .description('Original node location and incident edge evidence')
   .argument('<symbol>', 'Node id or exact Graphify name')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
-  .action(async (symbol: string, opts: QuerySharedOpts) => {
-    process.exitCode = await runEvidence(symbol, opts);
+  .option('--json', 'Emit structured query JSON')
+  .option('--debug', 'Include Graphify ids')
+  .option(
+    '--repo <path>',
+    'Explicit repository root for verified source excerpts',
+  )
+  .action(async (symbol: string, opts: QueryCliOpts) => {
+    process.exitCode = await runEvidence(symbol, opts, resolveDbPath());
   });
 
 program

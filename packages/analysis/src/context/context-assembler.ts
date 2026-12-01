@@ -60,7 +60,11 @@ function collectAuthorized(
 
   const reaches: TypedReach[] = [];
   if (derived.explain) {
-    reaches.push(...derived.explain.callers);
+    reaches.push(
+      ...derived.explain.callers,
+      ...(derived.explain.moduleBindings ?? []),
+      ...(derived.explain.references ?? []),
+    );
     for (const list of Object.values(derived.explain.outgoingByType)) {
       reaches.push(...list);
     }
@@ -91,7 +95,11 @@ function collectNameById(
 
   const reaches: TypedReach[] = [];
   if (derived.explain) {
-    reaches.push(...derived.explain.callers);
+    reaches.push(
+      ...derived.explain.callers,
+      ...(derived.explain.moduleBindings ?? []),
+      ...(derived.explain.references ?? []),
+    );
     for (const list of Object.values(derived.explain.outgoingByType)) {
       reaches.push(...list);
     }
@@ -124,6 +132,8 @@ function limitDerived(derived: DerivedBlock, limits: AnalysisLimits): DerivedBlo
       explain: {
         ...derived.explain,
         callers: trimReaches(derived.explain.callers),
+        moduleBindings: trimReaches(derived.explain.moduleBindings ?? []),
+        references: trimReaches(derived.explain.references ?? []),
         outgoingByType,
       },
     };

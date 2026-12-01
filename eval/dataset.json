@@ -11,7 +11,9 @@
         "observedName": "gamma",
         "rationaleNull": true,
         "inferredNull": true,
-        "hasCallerNamed": "beta"
+        "hasCallerNamed": "beta",
+        "explainModuleBindingsNamed": ["alpha"],
+        "explainReferencesNamed": ["lonely"]
       }
     },
     {

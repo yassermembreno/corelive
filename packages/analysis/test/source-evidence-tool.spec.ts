@@ -119,15 +119,15 @@ describe('SourceEvidenceTool', () => {
     }
   });
 
-  it('returns partial when only startLine is known', async () => {
+  it('returns partial when only startLine is known and file is not JS/TS', async () => {
     const { root, fingerprint } = await writeGitRepo({
-      'src/gamma.ts': 'line1\nline2\nline3\n',
+      'docs/note.md': 'line1\nline2\nline3\n',
     });
     try {
-      const snapshot = snapshotFor(fingerprint, 'src/gamma.ts', 2, undefined);
+      const snapshot = snapshotFor(fingerprint, 'docs/note.md', 2, undefined);
       const result = await tool.retrieve({
         snapshot,
-        filePath: 'src/gamma.ts',
+        filePath: 'docs/note.md',
         startLine: 2,
         repositoryRoot: root,
         limits,
@@ -135,6 +135,37 @@ describe('SourceEvidenceTool', () => {
       expect(result.status).toBe('partial');
       expect(result.content).toBe('line2');
       expect(result.reason).toMatch(/RANGE_PARTIAL/);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it('uses AST to recover full function body when endLine is missing', async () => {
+    const source = [
+      'export function gamma(): boolean {',
+      '  return true;',
+      '}',
+      '',
+    ].join('\n');
+    const { root, fingerprint } = await writeGitRepo({
+      'src/gamma.ts': source,
+    });
+    try {
+      const snapshot = snapshotFor(fingerprint, 'src/gamma.ts', 1, undefined);
+      const result = await tool.retrieve({
+        snapshot,
+        filePath: 'src/gamma.ts',
+        startLine: 1,
+        symbolName: 'gamma',
+        nodeType: 'FUNCTION',
+        repositoryRoot: root,
+        limits,
+      });
+      expect(result.status).toBe('verified');
+      expect(result.resolvedViaAst).toBe(true);
+      expect(result.endLine).toBe(3);
+      expect(result.content).toContain('export function gamma');
+      expect(result.content).toContain('return true');
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

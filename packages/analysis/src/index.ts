@@ -42,6 +42,10 @@ export {
 export { ComponentQueryTool } from './tools/component-query-tool.js';
 export { DependencyTool } from './tools/dependency-tool.js';
 export {
+  queryIncomingByRole,
+  type IncomingParticipation,
+} from './tools/incoming-participation.js';
+export {
   EvidenceTool,
   classifyEvidence,
 } from './tools/evidence-tool.js';
@@ -55,10 +59,40 @@ export {
   type SourceEvidenceStatus,
 } from './tools/source-evidence-tool.js';
 export {
+  resolveSymbolBody,
+  isJsOrTsPath,
+  type ResolveSymbolBodyInput,
+  type SymbolBodyMatch,
+} from './tools/symbol-body-resolver.js';
+export {
   presentReport,
   type PresentReportOptions,
   type SourceEvidencePresentation,
 } from './present/report-presenter.js';
+export {
+  presentWhoCalls,
+  presentDependencies,
+  presentDependents,
+  presentPath,
+  presentEvidence,
+} from './present/query-presenter.js';
+export {
+  describeRelation,
+  edgeTypeNoun,
+  translateNodeType,
+  absenceCaveat,
+  pathNotFailureCaveat,
+} from './present/relation-phrases.js';
+export {
+  formatLocation,
+  groupReaches,
+  dedupeEvidenceLines,
+} from './present/format.js';
+export {
+  buildUnderstandingContext,
+  formatUnderstandingEvidence,
+  type UnderstandingContext,
+} from './context/understanding-context.js';
 export {
   ExplanationSpecialist,
   PROMPT_VERSION,

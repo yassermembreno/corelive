@@ -241,7 +241,7 @@ describe('presentReport', () => {
     expect(text).toContain('Id: n_c');
   });
 
-  it('renders explain callers and outgoing dependencies', async () => {
+  it('renders explain callers, imports, and outgoing dependencies', async () => {
     const repo = new InMemoryGraphRepository(explainFixtureSnapshot());
     const result = await runAnalysis(
       { operation: 'explain', symbol: 'gamma', noModel: true },
@@ -253,6 +253,10 @@ describe('presentReport', () => {
     expect(text).toContain('Explicación: gamma');
     expect(text).toContain('Quién llama a este componente:');
     expect(text).toContain('beta');
+    expect(text).toContain('Quién importa este componente:');
+    expect(text).toMatch(/alpha:.*importación/);
+    expect(text).toContain('Quién menciona este componente:');
+    expect(text).toContain('lonely');
   });
 
   it('omits hypotheses when inferred is null', () => {

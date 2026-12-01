@@ -8,8 +8,9 @@ AnalysisOrchestrator
           |
           +-- ComponentQueryTool
           +-- DependencyTool
+          +-- queryIncomingByRole  (shared explain/impact incoming walk)
           +-- EvidenceTool
-          +-- SourceEvidenceTool  (optional; explicit repositoryRoot)
+          +-- SourceEvidenceTool  (optional; explicit repositoryRoot; JS/TS AST body)
           |
           v
 ContextAssembler  (authorized ids + untrusted data envelope

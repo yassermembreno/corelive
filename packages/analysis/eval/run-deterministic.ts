@@ -32,6 +32,8 @@ type CaseExpect = {
   outgoingCallsNamed?: string[];
   structuralConsumersNamed?: string[];
   moduleBindingsNamed?: string[];
+  explainModuleBindingsNamed?: string[];
+  explainReferencesNamed?: string[];
   hasValidEvidence?: boolean;
   errorCode?: string;
   limitationCodes?: string[];
@@ -233,6 +235,28 @@ async function runAnalysisCase(
     ) {
       failures.push(
         `moduleBindings ${JSON.stringify(got)} != ${JSON.stringify(exp.moduleBindingsNamed)}`,
+      );
+    }
+  }
+  if (exp.explainModuleBindingsNamed) {
+    const got = names(report.derived.explain?.moduleBindings);
+    if (
+      JSON.stringify(got) !==
+      JSON.stringify([...exp.explainModuleBindingsNamed].sort())
+    ) {
+      failures.push(
+        `explain.moduleBindings ${JSON.stringify(got)} != ${JSON.stringify(exp.explainModuleBindingsNamed)}`,
+      );
+    }
+  }
+  if (exp.explainReferencesNamed) {
+    const got = names(report.derived.explain?.references);
+    if (
+      JSON.stringify(got) !==
+      JSON.stringify([...exp.explainReferencesNamed].sort())
+    ) {
+      failures.push(
+        `explain.references ${JSON.stringify(got)} != ${JSON.stringify(exp.explainReferencesNamed)}`,
       );
     }
   }

@@ -3,9 +3,13 @@ import { existsSync, realpathSync, readFileSync, lstatSync } from 'node:fs';
 import { isAbsolute, join, relative, resolve, sep } from 'node:path';
 
 import { computeContentFingerprint } from '@corelive/core-engine';
-import type { KnowledgeSnapshot } from '@corelive/domain';
+import type { KnowledgeSnapshot, NodeType } from '@corelive/domain';
 
 import type { AnalysisLimits } from '../contracts/limits.js';
+import {
+  isJsOrTsPath,
+  resolveSymbolBody,
+} from './symbol-body-resolver.js';
 
 export type SourceEvidenceStatus = 'verified' | 'partial' | 'unavailable';
 
@@ -18,6 +22,8 @@ export type SourceEvidenceResult = {
   content?: string;
   reason?: string;
   truncated?: boolean;
+  /** True when endLine was recovered via AST rather than the snapshot. */
+  resolvedViaAst?: boolean;
 };
 
 export type SourceEvidenceRequest = {
@@ -25,6 +31,8 @@ export type SourceEvidenceRequest = {
   filePath: string;
   startLine?: number;
   endLine?: number;
+  symbolName?: string;
+  nodeType?: NodeType | string;
   repositoryRoot: string;
   limits: Pick<AnalysisLimits, 'maxSourceLines' | 'maxSourceChars'>;
 };
@@ -105,6 +113,36 @@ function sliceLines(
 
   const endLineUsed = startLine + slice.length - 1;
   return { text, truncated, endLineUsed };
+}
+
+function buildExcerpt(
+  snapshotId: string,
+  filePath: string,
+  content: string,
+  startLine: number,
+  endLine: number,
+  limits: Pick<AnalysisLimits, 'maxSourceLines' | 'maxSourceChars'>,
+  extras: Partial<SourceEvidenceResult> = {},
+): SourceEvidenceResult {
+  const { text, truncated, endLineUsed } = sliceLines(
+    content,
+    startLine,
+    endLine,
+    limits,
+  );
+  return {
+    snapshotId,
+    filePath,
+    startLine,
+    endLine: endLineUsed,
+    content: text,
+    truncated: truncated || undefined,
+    resolvedViaAst: extras.resolvedViaAst,
+    status: truncated ? 'partial' : 'verified',
+    reason: truncated
+      ? 'TRUNCATED: source excerpt exceeded configured line or character limits.'
+      : undefined,
+  };
 }
 
 /**
@@ -197,7 +235,8 @@ export class SourceEvidenceTool {
     }
 
     const startLine = request.startLine;
-    const endLine = request.endLine;
+    let endLine = request.endLine;
+    let resolvedViaAst = false;
 
     if (startLine == null) {
       return {
@@ -207,6 +246,20 @@ export class SourceEvidenceTool {
         reason:
           'RANGE_UNAVAILABLE: no reliable startLine; refusing to invent source bounds.',
       };
+    }
+
+    if ((endLine == null || endLine < startLine) && isJsOrTsPath(filePath)) {
+      const match = resolveSymbolBody({
+        filePath,
+        content,
+        startLine,
+        symbolName: request.symbolName,
+        nodeType: request.nodeType,
+      });
+      if (match && match.endLine >= match.startLine) {
+        endLine = match.endLine;
+        resolvedViaAst = true;
+      }
     }
 
     if (endLine == null || endLine < startLine) {
@@ -229,25 +282,9 @@ export class SourceEvidenceTool {
       };
     }
 
-    const { text, truncated, endLineUsed } = sliceLines(
-      content,
-      startLine,
-      endLine,
-      limits,
-    );
-
-    return {
-      status: truncated ? 'partial' : 'verified',
-      snapshotId,
-      filePath,
-      startLine,
-      endLine: endLineUsed,
-      content: text,
-      truncated: truncated || undefined,
-      reason: truncated
-        ? 'TRUNCATED: source excerpt exceeded configured line or character limits.'
-        : undefined,
-    };
+    return buildExcerpt(snapshotId, filePath, content, startLine, endLine, limits, {
+      resolvedViaAst: resolvedViaAst || undefined,
+    });
   }
 }
 

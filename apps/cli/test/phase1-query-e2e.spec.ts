@@ -140,6 +140,16 @@ describe('phase1 query CLI e2e', () => {
       const who = await runCli(dataDir, ['query', 'who-calls', '.reserve()']);
       expect(who.code).toBe(0);
       expect(who.stdout).toContain('.create()');
+      expect(who.stdout).toContain('Quién llama');
+
+      const whoJson = await runCli(dataDir, [
+        'query',
+        'who-calls',
+        '.reserve()',
+        '--json',
+      ]);
+      expect(whoJson.code).toBe(0);
+      expect(JSON.parse(whoJson.stdout).hits.length).toBeGreaterThan(0);
 
       const dependents = await runCli(dataDir, [
         'query',
@@ -166,7 +176,8 @@ describe('phase1 query CLI e2e', () => {
         '.reserve()',
       ]);
       expect(pathOk.code).toBe(0);
-      expect(pathOk.stdout).toContain('Path length:');
+      expect(pathOk.stdout).toContain('Camino:');
+      expect(pathOk.stdout).toContain('recorrido estructural');
 
       const pathMissing = await runCli(dataDir, [
         'query',
@@ -175,7 +186,7 @@ describe('phase1 query CLI e2e', () => {
         'Orphan',
       ]);
       expect(pathMissing.code).toBe(2);
-      expect(pathMissing.stderr).toContain('NO_PATH');
+      expect(pathMissing.stdout).toMatch(/No hay un camino|No se encontró/);
 
       const evidence = await runCli(dataDir, [
         'query',
@@ -185,7 +196,7 @@ describe('phase1 query CLI e2e', () => {
         'snap_cli',
       ]);
       expect(evidence.code).toBe(0);
-      expect(evidence.stdout).toContain('Node evidence:');
+      expect(evidence.stdout).toContain('Evidencia');
       expect(evidence.stdout).toContain('service.ts');
     } finally {
       await rm(root, { recursive: true, force: true });

@@ -1,8 +1,8 @@
 {
   "suite": "agentic",
   "status": "passed",
-  "generatedAt": "2026-12-01T15:55:22.305Z",
-  "latencyMs": 13852.474542,
+  "generatedAt": "2026-12-01T16:38:51.124Z",
+  "latencyMs": 5541.373875,
   "metrics": {
     "jsonValid": true,
     "claimFidelity": true,
@@ -145,6 +145,38 @@
             "pathEdgeIds": [
               "e_bc"
             ]
+          },
+          {
+            "nodeId": "n_a",
+            "name": "alpha",
+            "depth": 2,
+            "edgeType": "CALLS",
+            "pathEdgeIds": [
+              "e_bc",
+              "e_ab"
+            ]
+          }
+        ],
+        "moduleBindings": [
+          {
+            "nodeId": "n_a",
+            "name": "alpha",
+            "depth": 1,
+            "edgeType": "IMPORTS",
+            "pathEdgeIds": [
+              "e_ac_imp"
+            ]
+          }
+        ],
+        "references": [
+          {
+            "nodeId": "n_alone",
+            "name": "lonely",
+            "depth": 1,
+            "edgeType": "REFERENCES",
+            "pathEdgeIds": [
+              "e_ref"
+            ]
           }
         ],
         "truncated": false,
@@ -163,7 +195,7 @@
           "predicate": "CALLS",
           "objectId": "n_c",
           "evidenceRefs": [
-            "e_bc"
+            "ev_e_bc"
           ]
         }
       ],
@@ -178,7 +210,7 @@
         "kind": "hypothesis",
         "text": "beta CALLS gamma",
         "evidenceRefs": [
-          "e_bc"
+          "ev_e_bc"
         ]
       },
       "behavior": null,
@@ -202,7 +234,7 @@
     "meta": {
       "modelUsed": true,
       "promptVersion": "v1",
-      "latencyMs": 10818
+      "latencyMs": 3780
     }
   }
 }

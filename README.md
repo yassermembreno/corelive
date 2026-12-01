@@ -71,7 +71,7 @@ corelive analyze impact .reserve() --depth 3 --no-model
 corelive explain .reserve() --no-model --json
 ```
 
-Human-readable Spanish output is the default. Use `--json` for the structured `AnalysisReport`. Pass `--repo <path>` to attach a verified source excerpt (fingerprint must match the snapshot). Use `--debug` for Graphify ids and technical limitation details.
+Human-readable Spanish output is the default for `query`, `explain`, and `analyze impact`. Use `--json` for structured payloads. Pass `--repo <path>` to attach a verified source excerpt (fingerprint must match the snapshot; JS/TS may recover full symbol bodies via AST). Use `--debug` for Graphify ids and technical details.
 
 See [`docs/analysis/human-readable-report.md`](docs/analysis/human-readable-report.md).
 

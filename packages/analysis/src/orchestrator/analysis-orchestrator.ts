@@ -23,6 +23,7 @@ import {
   type ComponentQueryResult,
 } from '../tools/component-query-tool.js';
 import { DependencyTool } from '../tools/dependency-tool.js';
+import { queryIncomingByRole } from '../tools/incoming-participation.js';
 import {
   SourceEvidenceTool,
   type SourceEvidenceResult,
@@ -77,11 +78,13 @@ function buildExplainDerived(
     maxDepth,
     edgeTypes,
   });
-  const callers = dependencyTool.query(snapshot, nodeId, {
-    direction: 'incoming',
-    maxDepth: 1,
-    edgeTypes: [EdgeType.CALLS],
-  });
+  const incoming = queryIncomingByRole(
+    snapshot,
+    nodeId,
+    maxDepth,
+    edgeTypes,
+    dependencyTool,
+  );
 
   const outgoingByType = emptyOutgoingByType(edgeTypes);
   if (outgoing) {
@@ -90,13 +93,23 @@ function buildExplainDerived(
     }
   }
 
+  const truncated = Boolean(outgoing?.truncated) || incoming.truncated;
+  const edgeTypesApplied = [
+    ...new Set([
+      ...(outgoing?.edgeTypesApplied ?? edgeTypes),
+      ...incoming.edgeTypesApplied,
+    ]),
+  ];
+
   return {
     explain: {
       outgoingByType,
-      callers: callers?.byType.get(EdgeType.CALLS) ?? [],
-      truncated: Boolean(outgoing?.truncated),
+      callers: incoming.callers,
+      moduleBindings: incoming.moduleBindings,
+      references: incoming.references,
+      truncated,
       maxDepth,
-      edgeTypesApplied: [...(outgoing?.edgeTypesApplied ?? edgeTypes)],
+      edgeTypesApplied,
     },
   };
 }
@@ -108,22 +121,23 @@ function buildImpactDerived(
   edgeTypes: readonly EdgeType[],
   dependencyTool: DependencyTool,
 ): DerivedBlock {
-  const walkTypes = edgeTypes.filter((t) => t !== EdgeType.CONTAINS);
-  const result = dependencyTool.query(snapshot, nodeId, {
-    direction: 'incoming',
+  const incoming = queryIncomingByRole(
+    snapshot,
+    nodeId,
     maxDepth,
-    edgeTypes: walkTypes,
-  });
+    edgeTypes,
+    dependencyTool,
+  );
 
   return {
     impact: {
-      structuralConsumers: result?.byType.get(EdgeType.CALLS) ?? [],
-      moduleBindings: result?.byType.get(EdgeType.IMPORTS) ?? [],
-      references: result?.byType.get(EdgeType.REFERENCES) ?? [],
-      truncated: Boolean(result?.truncated),
+      structuralConsumers: incoming.structuralConsumers,
+      moduleBindings: incoming.moduleBindings,
+      references: incoming.references,
+      truncated: incoming.truncated,
       maxDepth,
       direction: 'incoming',
-      edgeTypesApplied: [...(result?.edgeTypesApplied ?? walkTypes)],
+      edgeTypesApplied: incoming.edgeTypesApplied,
     },
   };
 }
@@ -249,6 +263,8 @@ export class AnalysisOrchestrator {
         filePath: node.location.filePath,
         startLine: node.location.startLine,
         endLine: node.location.endLine,
+        symbolName: node.name,
+        nodeType: node.type,
         repositoryRoot: this.deps.repositoryRoot,
         limits: this.limits,
       });

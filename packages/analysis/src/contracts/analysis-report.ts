@@ -70,7 +70,12 @@ export const DerivedImpactSchema = z.object({
 
 export const DerivedExplainSchema = z.object({
   outgoingByType: z.record(z.string(), z.array(ReachSchema)),
+  /** Incoming CALLS (structural callers). Kept for backward compatibility. */
   callers: z.array(ReachSchema),
+  /** Incoming IMPORTS — additive; defaults empty for older payloads. */
+  moduleBindings: z.array(ReachSchema).default([]),
+  /** Incoming REFERENCES — additive; defaults empty for older payloads. */
+  references: z.array(ReachSchema).default([]),
   truncated: z.boolean(),
   maxDepth: z.number().int(),
   edgeTypesApplied: z.array(EdgeTypeSchema),

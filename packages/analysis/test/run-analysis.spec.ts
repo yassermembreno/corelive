@@ -23,6 +23,13 @@ describe('runAnalysis', () => {
     expect(result.value.derived.explain?.callers.some((c) => c.name === 'beta')).toBe(
       true,
     );
+    // Shared incoming walk: IMPORTS/REFERENCES visible on explain (parity with impact).
+    expect(
+      result.value.derived.explain?.moduleBindings.some((c) => c.name === 'alpha'),
+    ).toBe(true);
+    expect(
+      result.value.derived.explain?.references.some((c) => c.name === 'lonely'),
+    ).toBe(true);
     expect(
       result.value.limitations.some((l) => l.code === 'RATIONALE_ABSENT'),
     ).toBe(true);

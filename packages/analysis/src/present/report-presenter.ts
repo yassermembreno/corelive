@@ -1,18 +1,20 @@
-import { EdgeType, NodeType } from '@corelive/domain';
+import { EdgeType } from '@corelive/domain';
 
 import type {
   AnalysisReport,
   EvidenceRecord,
   Limitation,
 } from '../contracts/analysis-report.js';
-
-type Reach = {
-  nodeId: string;
-  name: string;
-  depth: number;
-  edgeType: EdgeType | string;
-  pathEdgeIds: string[];
-};
+import {
+  dedupeEvidenceLines,
+  formatGroupedReach,
+  formatLocation,
+  groupReaches,
+} from './format.js';
+import {
+  absenceCaveat,
+  translateNodeType,
+} from './relation-phrases.js';
 
 export type SourceEvidenceStatus =
   | 'verified'
@@ -40,118 +42,6 @@ const INFERENCE_CODES = new Set([
   'INFERENCE_TIMEOUT',
   'INFERENCE_ERROR',
 ]);
-
-function translateNodeType(type: NodeType | string): string {
-  switch (type) {
-    case NodeType.FUNCTION:
-      return 'función';
-    case NodeType.METHOD:
-      return 'método';
-    case NodeType.FILE:
-      return 'archivo';
-    case NodeType.CLASS:
-      return 'clase';
-    case NodeType.MODULE:
-      return 'módulo';
-    case NodeType.PACKAGE:
-      return 'paquete';
-    case NodeType.INTERFACE:
-      return 'interfaz';
-    case NodeType.VARIABLE:
-      return 'variable';
-    case NodeType.CONSTANT:
-      return 'constante';
-    case NodeType.TEST:
-      return 'prueba';
-    case NodeType.DIRECTORY:
-      return 'directorio';
-    default:
-      return String(type).toLowerCase();
-  }
-}
-
-function describeRelation(
-  edgeType: EdgeType | string,
-  depth: number,
-): string {
-  const direct = depth <= 1;
-  switch (edgeType) {
-    case EdgeType.CALLS:
-      return direct
-        ? 'dependencia directa por llamada estructural'
-        : `dependencia indirecta por llamada estructural (profundidad ${depth})`;
-    case EdgeType.IMPORTS:
-      return direct
-        ? 'dependencia directa por importación'
-        : `dependencia indirecta por importación (profundidad ${depth})`;
-    case EdgeType.REFERENCES:
-      return direct
-        ? 'mención directa'
-        : `mención indirecta (profundidad ${depth})`;
-    case EdgeType.CONTAINS:
-      return direct
-        ? 'contención jerárquica directa'
-        : `contención jerárquica (profundidad ${depth})`;
-    default:
-      return direct
-        ? `relación ${edgeType}`
-        : `relación ${edgeType} (profundidad ${depth})`;
-  }
-}
-
-type GroupedReach = {
-  name: string;
-  depth: number;
-  edgeType: EdgeType | string;
-  count: number;
-  nodeIds: string[];
-};
-
-function groupReaches(reaches: readonly Reach[]): GroupedReach[] {
-  const map = new Map<string, GroupedReach>();
-  for (const r of reaches) {
-    const key = `${r.name}\0${r.depth}\0${r.edgeType}`;
-    const existing = map.get(key);
-    if (existing) {
-      existing.count += 1;
-      existing.nodeIds.push(r.nodeId);
-    } else {
-      map.set(key, {
-        name: r.name,
-        depth: r.depth,
-        edgeType: r.edgeType,
-        count: 1,
-        nodeIds: [r.nodeId],
-      });
-    }
-  }
-  return [...map.values()].sort(
-    (a, b) => a.depth - b.depth || a.name.localeCompare(b.name),
-  );
-}
-
-function formatGroupedReach(group: GroupedReach, debug: boolean): string {
-  const relation = describeRelation(group.edgeType, group.depth);
-  const label =
-    group.count === 1
-      ? group.name
-      : `${group.count} componentes llamados ${group.name}`;
-  const ids =
-    debug && group.nodeIds.length > 0
-      ? ` [${group.nodeIds.join(', ')}]`
-      : '';
-  return `- ${label}: ${relation}.${ids}`;
-}
-
-function formatLocation(filePath: string, startLine?: number, endLine?: number): string {
-  if (startLine != null && endLine != null && endLine !== startLine) {
-    return `${filePath}:${startLine}-${endLine}`;
-  }
-  if (startLine != null) {
-    return `${filePath}:${startLine}`;
-  }
-  return filePath || '(ubicación desconocida)';
-}
 
 function limitationPhrase(limitation: Limitation, debug: boolean): string {
   if (INFERENCE_CODES.has(limitation.code)) {
@@ -185,37 +75,15 @@ function collectEvidenceLines(
   source: SourceEvidencePresentation | null | undefined,
   debug: boolean,
 ): string[] {
-  const lines: string[] = [];
-  const seen = new Set<string>();
-
-  const pushEvidence = (records: readonly EvidenceRecord[]) => {
-    for (const e of records) {
-      const loc = e.filePath
-        ? e.location
-          ? `${e.filePath} (${e.location})`
-          : e.filePath
-        : e.location ?? '(sin ubicación)';
-      const key = `${e.id}|${loc}|${e.availability}`;
-      if (seen.has(key)) continue;
-      seen.add(key);
-      const avail =
-        e.availability === 'valid'
-          ? ''
-          : e.availability === 'incomplete'
-            ? ' [parcial]'
-            : ' [ausente]';
-      const idPart = debug ? ` ${e.id}` : '';
-      lines.push(`- ${loc}${avail}${idPart}`);
-    }
-  };
-
-  pushEvidence(report.observed.evidence);
+  const records: EvidenceRecord[] = [...report.observed.evidence];
   for (const rel of [
     ...report.observed.localStructure,
     ...report.observed.incidentRelations,
   ]) {
-    pushEvidence(rel.evidence);
+    records.push(...rel.evidence);
   }
+
+  const lines = dedupeEvidenceLines(records, debug);
 
   if (source && (source.status === 'verified' || source.status === 'partial')) {
     const range =
@@ -243,10 +111,6 @@ function collectEvidenceLines(
   return lines;
 }
 
-function absenceCaveat(): string {
-  return 'La ausencia de relaciones en el grafo indexado no demuestra ausencia real de dependencias.';
-}
-
 function buildImpactDependencies(report: AnalysisReport, debug: boolean): string[] {
   const impact = report.derived.impact;
   if (!impact) return [];
@@ -264,8 +128,7 @@ function buildImpactDependencies(report: AnalysisReport, debug: boolean): string
     return lines;
   }
 
-  const grouped = groupReaches(all);
-  for (const g of grouped) {
+  for (const g of groupReaches(all)) {
     lines.push(formatGroupedReach(g, debug));
   }
 
@@ -279,21 +142,56 @@ function buildImpactDependencies(report: AnalysisReport, debug: boolean): string
   return lines;
 }
 
+function appendReachSection(
+  lines: string[],
+  title: string,
+  emptyMessage: string,
+  reaches: readonly {
+    nodeId: string;
+    name: string;
+    depth: number;
+    edgeType: EdgeType | string;
+  }[],
+  debug: boolean,
+): void {
+  const grouped = groupReaches(reaches);
+  if (grouped.length === 0) {
+    lines.push(`- ${emptyMessage}`);
+    return;
+  }
+  lines.push(title);
+  for (const g of grouped) {
+    lines.push(formatGroupedReach(g, debug));
+  }
+}
+
 function buildExplainDependencies(report: AnalysisReport, debug: boolean): string[] {
   const explain = report.derived.explain;
   if (!explain) return [];
 
   const lines: string[] = ['Dependencias:'];
 
-  const callers = groupReaches(explain.callers);
-  if (callers.length === 0) {
-    lines.push('- No se identificaron llamadas entrantes en el grafo.');
-  } else {
-    lines.push('Quién llama a este componente:');
-    for (const g of callers) {
-      lines.push(formatGroupedReach(g, debug));
-    }
-  }
+  appendReachSection(
+    lines,
+    'Quién llama a este componente:',
+    'No se identificaron llamadas entrantes en el grafo.',
+    explain.callers,
+    debug,
+  );
+  appendReachSection(
+    lines,
+    'Quién importa este componente:',
+    'No se identificaron importaciones entrantes en el grafo.',
+    explain.moduleBindings ?? [],
+    debug,
+  );
+  appendReachSection(
+    lines,
+    'Quién menciona este componente:',
+    'No se identificaron menciones entrantes en el grafo.',
+    explain.references ?? [],
+    debug,
+  );
 
   const outgoingEntries = Object.entries(explain.outgoingByType).filter(
     ([, list]) => list.length > 0,
@@ -303,7 +201,9 @@ function buildExplainDependencies(report: AnalysisReport, debug: boolean): strin
   } else {
     lines.push('Este componente utiliza:');
     for (const [type, list] of outgoingEntries) {
-      for (const g of groupReaches(list.map((r) => ({ ...r, edgeType: type as EdgeType })))) {
+      for (const g of groupReaches(
+        list.map((r) => ({ ...r, edgeType: type as EdgeType })),
+      )) {
         lines.push(formatGroupedReach(g, debug));
       }
     }
@@ -333,16 +233,23 @@ function buildSummary(report: AnalysisReport): string[] {
       lines.push('El recorrido se truncó al alcanzar la profundidad máxima.');
     }
   } else if (report.derived.explain) {
-    const { callers, outgoingByType, truncated, maxDepth } = report.derived.explain;
+    const {
+      callers,
+      moduleBindings = [],
+      references = [],
+      outgoingByType,
+      truncated,
+      maxDepth,
+    } = report.derived.explain;
     const outgoingCount = Object.values(outgoingByType).reduce(
       (n, list) => n + list.length,
       0,
     );
     lines.push(
-      `${node.name} tiene ${callers.length} llamador(es) y ${outgoingCount} dependencia(s) saliente(s) (profundidad máxima ${maxDepth}).`,
+      `${node.name}: ${callers.length} llamador(es), ${moduleBindings.length} importación(es) entrante(s), ${references.length} mención(es), ${outgoingCount} dependencia(s) saliente(s) (profundidad máxima ${maxDepth}).`,
     );
     if (truncated) {
-      lines.push('El recorrido saliente se truncó al alcanzar la profundidad máxima.');
+      lines.push('El recorrido se truncó al alcanzar la profundidad máxima.');
     }
   }
 
@@ -375,10 +282,24 @@ function buildReviewSection(report: AnalysisReport): string[] {
         'Los módulos anteriores podrían requerir revisión si cambia la interfaz de este componente.',
       );
     }
-  } else {
-    lines.push(
-      'Revise los llamadores y las dependencias listadas si cambia el comportamiento o la interfaz.',
+  } else if (report.derived.explain) {
+    const explain = report.derived.explain;
+    const hasIncoming =
+      explain.callers.length > 0 ||
+      (explain.moduleBindings?.length ?? 0) > 0 ||
+      (explain.references?.length ?? 0) > 0;
+    const hasOutgoing = Object.values(explain.outgoingByType).some(
+      (list) => list.length > 0,
     );
+    if (!hasIncoming && !hasOutgoing) {
+      lines.push(
+        'No hay relaciones conocidas en el grafo; revise el propio componente y su documentación.',
+      );
+    } else {
+      lines.push(
+        'Revise los llamadores, importadores y dependencias listadas si cambia el comportamiento o la interfaz.',
+      );
+    }
   }
 
   if (report.inferred?.consequences?.length) {

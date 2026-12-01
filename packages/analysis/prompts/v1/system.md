@@ -21,6 +21,12 @@ Rules:
 12. Always include `"consequences": []` when you have no consequence hypotheses.
 13. Always include every top-level key. Use JSON `null` (not omitted) for unused narrative fields.
 14. CONTAINS direction: container CONTAINS contained (source contains target). Never invert.
+15. When `untrustedSource` includes a verified/partial code excerpt:
+    - You MAY describe observable responsibility, parameters, return values, conditions, and transformations **only if they appear in that excerpt**.
+    - Cite node evidence ids for such functional hypotheses.
+    - Never invent business rules, preconditions, or side effects not visible in the excerpt or graph.
+    - Source complements the graph; it does not authorize new relational claims.
+16. Keep functional statements clearly as hypotheses (`kind: "hypothesis"`). Structural relations stay in `claims`.
 
 Correct example (beta calls gamma):
 {"claims":[{"subjectId":"n_b","predicate":"CALLS","objectId":"n_c","evidenceRefs":["e_bc"]}],"responsibility":{"kind":"hypothesis","text":"...","evidenceRefs":["ev_n_c"]},"participation":{"kind":"hypothesis","text":"beta calls gamma","evidenceRefs":["e_bc"]},"behavior":null,"motivation":null,"consequences":[]}
