@@ -55,4 +55,4 @@ Impact Express: 1× code + 1× impact + 1× revise = 3 model calls registradas; 
 
 ## SHA
 
-Placeholder hasta commit; se actualiza en el commit de verificación.
+SHA: 6687d40e8d667cca603b616f8e8f92821c03e1a5
