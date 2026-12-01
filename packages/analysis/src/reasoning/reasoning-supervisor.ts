@@ -2,6 +2,10 @@ import type { AnalysisLimits } from '../contracts/limits.js';
 import type { AnalysisLogger } from '../logging.js';
 import { ContributionMerger } from './contribution-merger.js';
 import {
+  ExecutionBudgetTracker,
+  isLlmCapableTask,
+} from './execution-budget-tracker.js';
+import {
   DeterministicPlanningStrategy,
   taskIdempotencyKey,
   type PlanningOperation,
@@ -126,6 +130,9 @@ export class ReasoningSupervisor {
       modelCalls: 0,
       latencyMs: 0,
     };
+    const tracker = new ExecutionBudgetTracker(
+      context.getMutable().executionState.budget,
+    );
     const execController = new AbortController();
     const execTimer = setTimeout(
       () => execController.abort(),
@@ -149,6 +156,15 @@ export class ReasoningSupervisor {
           limitations.push({
             code: 'EXECUTION_TIMEOUT',
             message: 'Supervised execution timed out',
+          });
+          break;
+        }
+
+        if (tracker.isExhausted()) {
+          context.getMutable().executionState.finishReason = 'budget_exhausted';
+          limitations.push({
+            code: 'BUDGET_EXHAUSTED',
+            message: 'Model call or token budget exhausted',
           });
           break;
         }
@@ -186,10 +202,28 @@ export class ReasoningSupervisor {
           break;
         }
 
-        const ready = this.readyTasks(plan.tasks, context);
+        let ready = this.readyTasks(plan.tasks, context);
         if (ready.length === 0) {
           context.getMutable().executionState.finishReason = 'no_runnable_tasks';
           break;
+        }
+
+        // Reserve LLM capacity before launching parallel work.
+        ready = this.fitWaveToBudget(ready, tracker, noModel);
+        if (ready.length === 0) {
+          context.getMutable().executionState.finishReason = 'budget_exhausted';
+          limitations.push({
+            code: 'BUDGET_EXHAUSTED',
+            message: 'Insufficient remaining model-call budget for next wave',
+          });
+          break;
+        }
+
+        const llmSlots = ready.filter(
+          (t) => !noModel && isLlmCapableTask(t.kind),
+        ).length;
+        if (llmSlots > 0) {
+          tracker.reserve(llmSlots);
         }
 
         const contributions = await Promise.all(
@@ -213,15 +247,30 @@ export class ReasoningSupervisor {
             item;
 
           const specialistStatus = error ? 'failed' : 'completed';
+          const spentCalls =
+            contribution?.execution.modelCalls ??
+            (error && isLlmCapableTask(task.kind) && !noModel ? 1 : 0);
+          const spentTokens = contribution?.execution.estimatedTokens ?? 0;
+
           this.recordSpecialist(context, {
             specialistId: specialist.id,
             taskId: task.taskId,
             status: specialistStatus,
             error,
-            modelCalls: contribution?.execution.modelCalls ?? 0,
-            estimatedTokens: contribution?.execution.estimatedTokens ?? 0,
+            modelCalls: spentCalls,
+            estimatedTokens: spentTokens,
             latencyMs: contribution?.execution.latencyMs ?? 0,
           });
+
+          // Charge execution budget before merge — rejected merges keep the cost.
+          if (spentCalls > 0 || spentTokens > 0) {
+            tracker.commit({
+              modelCalls: spentCalls,
+              estimatedTokens: spentTokens,
+              tokenAccounting: 'estimated',
+            });
+          }
+          // Unused reserved LLM slots are released at end of wave.
 
           if (task.kind === 'revise_finding') {
             metrics.revisionAttempts += 1;
@@ -245,8 +294,6 @@ export class ReasoningSupervisor {
               contextVersion,
               message: error ?? 'no contribution',
             });
-            // Failed specialist still consumes idempotency for this task id
-            // so we do not infinite-retry hard failures.
             const failKey = taskIdempotencyKey({
               specialistId: specialist.id,
               taskId: task.taskId,
@@ -340,7 +387,6 @@ export class ReasoningSupervisor {
                 : undefined,
               message: `${merged.code}: ${merged.reason}`.slice(0, 120),
             });
-            // MERGE_REJECTED on revise must NOT consume the idempotency cupo.
             if (task.kind !== 'revise_finding') {
               const key = taskIdempotencyKey({
                 specialistId: specialist.id,
@@ -382,6 +428,11 @@ export class ReasoningSupervisor {
             message: undefined,
           });
         }
+
+        // Drop any leftover reservation from the wave.
+        if (tracker.reservedModelCalls > 0) {
+          tracker.releaseUnused(tracker.reservedModelCalls);
+        }
       }
 
       if (!context.getMutable().executionState.finishReason) {
@@ -389,6 +440,14 @@ export class ReasoningSupervisor {
       }
     } finally {
       clearTimeout(execTimer);
+    }
+
+    if (tracker.hasEstimatedTokens) {
+      limitations.push({
+        code: 'TOKENS_ESTIMATED',
+        message:
+          'Token usage includes estimates; measured prompt/completion tokens were not always available',
+      });
     }
 
     const data = context.getMutable();
@@ -419,6 +478,32 @@ export class ReasoningSupervisor {
       limitations,
       metrics,
     };
+  }
+
+  /**
+   * Keep as many non-LLM tasks as possible; for LLM-capable tasks, take only
+   * what remaining call budget can afford (deterministic order preserved).
+   */
+  private fitWaveToBudget(
+    ready: SpecialistTask[],
+    tracker: ExecutionBudgetTracker,
+    noModel: boolean,
+  ): SpecialistTask[] {
+    if (noModel) return ready;
+    const remaining = tracker.remainingCalls();
+    const out: SpecialistTask[] = [];
+    let llmTaken = 0;
+    for (const task of ready) {
+      if (!isLlmCapableTask(task.kind)) {
+        out.push(task);
+        continue;
+      }
+      if (llmTaken < remaining) {
+        out.push(task);
+        llmTaken += 1;
+      }
+    }
+    return out;
   }
 
   private reviewRoundsFor(

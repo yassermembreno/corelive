@@ -74,6 +74,11 @@ describe('ReasoningSupervisor branch coverage', () => {
     expect(
       result.limitations.some((l) => l.code === 'MERGE_REJECTED'),
     ).toBe(true);
+    // MERGE_REJECTED must still charge initiated LLM calls.
+    expect(result.modelCalls).toBeGreaterThanOrEqual(1);
+    expect(
+      context.getMutable().executionState.budget.modelCallsUsed,
+    ).toBeGreaterThanOrEqual(1);
   });
 
   it('records specialist failures without aborting execution', async () => {

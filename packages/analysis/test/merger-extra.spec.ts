@@ -263,4 +263,47 @@ describe('ContributionMerger edge cases', () => {
       );
     }
   });
+
+
+  it('does not mutate execution budget counters on successful merge', () => {
+    const ctx = seedContext();
+    const beforeCalls = ctx.getMutable().executionState.budget.modelCallsUsed;
+    const beforeTokens =
+      ctx.getMutable().executionState.budget.estimatedTokensUsed;
+    const merger = new ContributionMerger();
+    const result = merger.mergeSync(ctx, {
+      contributionId: 'c-budget',
+      specialistId: 'dependency',
+      snapshotId: 'snap',
+      basedOnVersion: 0,
+      findings: [
+        {
+          kind: 'relation',
+          id: 'f-budget',
+          subjectId: 'n2',
+          predicate: 'CALLS',
+          objectId: 'n1',
+          evidenceRefs: ['e1'],
+          epistemicStatus: 'fact',
+        },
+      ],
+      evidenceRefs: [],
+      openQuestions: [],
+      limitations: [],
+      execution: {
+        status: 'ok',
+        latencyMs: 1,
+        modelCalls: 3,
+        estimatedTokens: 99,
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(ctx.getMutable().executionState.budget.modelCallsUsed).toBe(
+      beforeCalls,
+    );
+    expect(ctx.getMutable().executionState.budget.estimatedTokensUsed).toBe(
+      beforeTokens,
+    );
+  });
+
 });

@@ -401,9 +401,8 @@ export class ContributionMerger {
         ...stamped,
         mergedAtVersion: data.contextVersion,
       });
-      data.executionState.budget.modelCallsUsed += stamped.execution.modelCalls;
-      data.executionState.budget.estimatedTokensUsed +=
-        stamped.execution.estimatedTokens;
+      // Execution budget is owned by ExecutionBudgetTracker / supervisor —
+      // merger never mutates modelCallsUsed / estimatedTokensUsed.
       return {
         ok: true,
         contextVersion: data.contextVersion,
@@ -417,9 +416,6 @@ export class ContributionMerger {
     data.hypotheses.push(...newHypoEntries);
     data.openQuestions.push(...stamped.openQuestions);
     data.contributions.push(stamped);
-    data.executionState.budget.modelCallsUsed += stamped.execution.modelCalls;
-    data.executionState.budget.estimatedTokensUsed +=
-      stamped.execution.estimatedTokens;
 
     const newVersion = context.bumpVersion();
     return {

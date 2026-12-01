@@ -1,8 +1,8 @@
 {
   "suite": "comparison",
   "status": "completed",
-  "generatedAt": "2026-12-01T21:33:02.791Z",
-  "latencyMs": 26535.556,
+  "generatedAt": "2026-12-01T21:56:40.607Z",
+  "latencyMs": 91275.846584,
   "model": "llama3.2",
   "host": "http://127.0.0.1:11434",
   "cases": 3,
@@ -11,18 +11,18 @@
     "runs": 3,
     "usefulRuns": 3,
     "usefulRate": 1,
-    "rejectedInferenceRate": 0,
+    "rejectedInferenceRate": 1,
     "unsupportedClaimRuns": 0,
     "specialistContradictions": 0,
-    "claimFidelityPassRate": 1,
-    "functionalRubricPassRate": 1,
+    "claimFidelityPassRate": 0,
+    "functionalRubricPassRate": 0,
     "latencyMs": [
-      2832.6463750000003,
-      4267.319750000002,
-      5329.381125
+      6389.952040999997,
+      7874.7838329999995,
+      60007.947417
     ],
-    "latencyP50": 4267.319750000002,
-    "latencyP95": 5329.381125,
+    "latencyP50": 7874.7838329999995,
+    "latencyP95": 60007.947417,
     "modelCallsTotal": 3,
     "estimatedTokensTotal": 0,
     "structuralClaimAccuracy": 1
@@ -38,14 +38,14 @@
     "claimFidelityPassRate": 1,
     "functionalRubricPassRate": 1,
     "latencyMs": [
-      1563.6618339999986,
-      3167.0502500000002,
-      6883.800000000001
+      1888.331416000001,
+      2686.8485419999997,
+      10703.62062500001
     ],
-    "latencyP50": 3167.0502500000002,
-    "latencyP95": 6883.800000000001,
-    "modelCallsTotal": 6,
-    "estimatedTokensTotal": 14158,
+    "latencyP50": 2686.8485419999997,
+    "latencyP95": 10703.62062500001,
+    "modelCallsTotal": 7,
+    "estimatedTokensTotal": 17133,
     "structuralClaimAccuracy": 1
   },
   "note": "Do not declare multi-agent superiority without inspecting these metrics. Numbers alone define the comparison."

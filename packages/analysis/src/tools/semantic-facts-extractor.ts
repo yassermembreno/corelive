@@ -378,7 +378,23 @@ export function extractSemanticFacts(
   }
 
   const root = fn ?? decl;
+
+  const isFunctionScopeBoundary = (node: ts.Node): boolean =>
+    ts.isFunctionDeclaration(node) ||
+    ts.isFunctionExpression(node) ||
+    ts.isArrowFunction(node) ||
+    ts.isMethodDeclaration(node) ||
+    ts.isConstructorDeclaration(node) ||
+    ts.isClassExpression(node) ||
+    ts.isClassDeclaration(node);
+
   const walk = (node: ts.Node) => {
+    // Nested function / class scopes belong to other symbols — do not
+    // attribute their returns/calls/transforms to the outer target.
+    if (node !== root && isFunctionScopeBoundary(node)) {
+      return;
+    }
+
     if (ts.isIfStatement(node)) {
       branches.push({
         kind: 'if',

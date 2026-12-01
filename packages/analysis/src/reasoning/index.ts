@@ -34,6 +34,12 @@ export {
   type PlanningResult,
   type PlanningStrategy,
 } from './execution-policy.js';
+export {
+  ExecutionBudgetTracker,
+  isLlmCapableTask,
+  type BudgetCommitInput,
+  type TokenAccounting,
+} from './execution-budget-tracker.js';
 export type {
   AgentContribution,
   AnalysisSeed,

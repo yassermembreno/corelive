@@ -59,15 +59,86 @@ describe('extractSemanticFacts', () => {
       true,
     );
     expect(facts!.returns.some((r) => r.kind === 'function')).toBe(true);
-    // Never invent "returns function" as a typed fact from typeof val.
+    // Nested proxytrust bodies must not leak literal returns to outer.
+    expect(facts!.returns.some((r) => r.kind === 'literal' && r.text === 'true')).toBe(
+      false,
+    );
+    expect(facts!.returns.some((r) => r.kind === 'literal' && r.text === 'false')).toBe(
+      false,
+    );
+  });
+
+  it('does not attribute nested function returns to the outer symbol', () => {
+    const facts = extractSemanticFacts({
+      symbolId: 'outer',
+      filePath: 'outer.js',
+      content: `
+function outer() {
+  return function inner() {
+    return true;
+  };
+}
+`,
+      startLine: 2,
+      symbolName: 'outer',
+    });
+    expect(facts!.returns.map((r) => r.kind)).toEqual(['function']);
+    expect(facts!.returns.some((r) => r.text === 'true')).toBe(false);
+  });
+
+  it('keeps curried arrow returns as function, not inner identifier', () => {
+    const facts = extractSemanticFacts({
+      symbolId: 'createHandler',
+      filePath: 'h.js',
+      content: 'const createHandler = () => (request) => request.id;\n',
+      startLine: 1,
+      symbolName: 'createHandler',
+    });
+    expect(facts!.returns.some((r) => r.kind === 'function')).toBe(true);
+    expect(facts!.returns.some((r) => r.text === 'request.id')).toBe(false);
+  });
+
+  it('records map callback as call without taking callback returns', () => {
+    const facts = extractSemanticFacts({
+      symbolId: 'process',
+      filePath: 'p.js',
+      content: `
+function process(items) {
+  return items.map(item => item.value);
+}
+`,
+      startLine: 2,
+      symbolName: 'process',
+    });
+    expect(facts!.returns.some((r) => r.kind === 'external_call' || r.kind === 'call')).toBe(
+      true,
+    );
+    expect(facts!.calls.some((c) => c.callee.includes('map'))).toBe(true);
+    expect(facts!.returns.some((r) => r.text === 'item.value')).toBe(false);
+  });
+
+  it('distinguishes nested function return vs externalFactory call', () => {
+    const facts = extractSemanticFacts({
+      symbolId: 'check',
+      filePath: 'c.js',
+      content: `
+function check(value) {
+  if (value) return () => true;
+  return externalFactory(value);
+}
+`,
+      startLine: 2,
+      symbolName: 'check',
+    });
+    expect(facts!.returns.some((r) => r.kind === 'function')).toBe(true);
     expect(
-      facts!.returns.every(
-        (r) =>
-          r.kind !== 'literal' ||
-          !/function/.test(r.text) ||
-          r.text.includes('function'),
+      facts!.returns.some(
+        (r) => r.kind === 'external_call' && r.callee?.includes('externalFactory'),
       ),
     ).toBe(true);
+    expect(facts!.returns.some((r) => r.kind === 'literal' && r.text === 'true')).toBe(
+      false,
+    );
   });
 
   it('returns null for non JS/TS paths', () => {

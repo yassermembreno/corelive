@@ -316,6 +316,312 @@ describe('supervisor convergence', () => {
         .hypotheses.find((h) => h.findingId === 'need-fix')?.status,
     ).toBe('RevisionRequested');
     expect(beforeKeys.length).toBeLessThanOrEqual(after.length);
+    // Rejected revise still charges LLM spend via ExecutionBudgetTracker.
+    expect(
+      context.getMutable().executionState.budget.modelCallsUsed,
+    ).toBeGreaterThanOrEqual(1);
     void reviseKeys;
+  });
+
+  it('terminates finitely when review keeps rejecting the same revision text', async () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const evidenceId = seed.authorizedIds.evidenceIds[0]!;
+    const context = createReasoningContext({
+      executionId: 'finite-loop',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits({ maxModelCalls: 8, maxReviewRounds: 2 }),
+    });
+
+    let codeCalls = 0;
+    const stickyCode: Specialist = {
+      id: 'code',
+      capabilities: ['code'],
+      canHandle(task) {
+        return task.kind === 'analyze_code' || task.kind === 'revise_finding';
+      },
+      async execute(task, ctx): Promise<AgentContribution> {
+        codeCalls += 1;
+        const text =
+          'Hipótesis sticky sin ramas ni retornos concretos para forzar revision.';
+        return {
+          contributionId: `c-${codeCalls}`,
+          specialistId: 'code',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [
+            {
+              kind: 'hypothesis',
+              id: `code-behavior-${codeCalls}`,
+              field: 'behavior',
+              text,
+              evidenceRefs: [evidenceId],
+              epistemicStatus: 'hypothesis',
+              revisesId:
+                task.kind === 'revise_finding' ? task.targetFindingId : undefined,
+            },
+          ],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 1,
+            modelCalls: 1,
+            estimatedTokens: 4,
+          },
+        };
+      },
+    };
+
+    // Evidence reviewer always requests revision for code hypotheses.
+    const stickyReviewer: Specialist = {
+      id: 'evidence-reviewer',
+      capabilities: ['evidence_review'],
+      canHandle(task) {
+        return task.kind === 'review_evidence';
+      },
+      async execute(_task, ctx): Promise<AgentContribution> {
+        const decisions = [...ctx.claims, ...ctx.hypotheses]
+          .filter(
+            (e) =>
+              e.status === 'Proposed' ||
+              e.status === 'Revised' ||
+              e.status === 'UnderReview',
+          )
+          .map((e) => ({
+            findingId: e.findingId,
+            status: 'RevisionRequested' as const,
+            reason: 'Explicación insuficiente: añada ramas y retornos.',
+          }));
+        return {
+          contributionId: 'rev-sticky',
+          specialistId: 'evidence-reviewer',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 1,
+            modelCalls: 0,
+            estimatedTokens: 0,
+            message: JSON.stringify(decisions),
+          },
+        };
+      },
+    };
+
+    const registry = new SpecialistRegistry();
+    registry.register({
+      id: 'dependency',
+      capabilities: ['dependency'],
+      canHandle: (t) => t.kind === 'analyze_dependencies',
+      async execute(_t, ctx) {
+        return {
+          contributionId: 'dep',
+          specialistId: 'dependency',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 1,
+            modelCalls: 0,
+            estimatedTokens: 0,
+          },
+        };
+      },
+    });
+    registry.register(stickyCode);
+    registry.register(stickyReviewer);
+
+    const result = await new ReasoningSupervisor().run({
+      operation: 'explain',
+      noModel: false,
+      context,
+      registry,
+      limits: resolveLimits({
+        maxModelCalls: 8,
+        maxReviewRounds: 2,
+        executionTimeoutMs: 8_000,
+        specialistTimeoutMs: 2_000,
+      }),
+    });
+
+    expect([
+      'review_rounds_exhausted',
+      'complete',
+      'budget_exhausted',
+      'no_runnable_tasks',
+    ]).toContain(result.finishReason);
+    expect(codeCalls).toBeLessThanOrEqual(8);
+    expect(result.modelCalls).toBe(codeCalls);
+    expect(result.modelCalls).toBe(
+      context.getMutable().executionState.budget.modelCallsUsed,
+    );
+
+    const { publishableEntries } = await import(
+      '../src/reasoning/reasoning-ledger.js'
+    );
+    expect(publishableEntries(context.getMutable().hypotheses)).toHaveLength(0);
+    expect(
+      result.limitations.some(
+        (l) =>
+          l.code === 'REVIEW_UNRESOLVED' || l.code === 'BUDGET_EXHAUSTED',
+      ) ||
+        result.finishReason === 'review_rounds_exhausted' ||
+        result.finishReason === 'no_runnable_tasks' ||
+        result.finishReason === 'complete',
+    ).toBe(true);
+  });
+
+  it('empty impact consequences surface IMPACT_NO_CONSEQUENCES without publishing pending', async () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture('impact');
+    const context = createReasoningContext({
+      executionId: 'impact-empty',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+
+    const registry = new SpecialistRegistry();
+    registry.register({
+      id: 'dependency',
+      capabilities: ['dependency'],
+      canHandle: (t) => t.kind === 'analyze_dependencies',
+      async execute(_t, ctx) {
+        return {
+          contributionId: 'dep',
+          specialistId: 'dependency',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 1,
+            modelCalls: 0,
+            estimatedTokens: 0,
+          },
+        };
+      },
+    });
+    registry.register({
+      id: 'code',
+      capabilities: ['code'],
+      canHandle: (t) => t.kind === 'analyze_code' || t.kind === 'revise_finding',
+      async execute(_t, ctx) {
+        return {
+          contributionId: 'code',
+          specialistId: 'code',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 1,
+            modelCalls: 1,
+            estimatedTokens: 2,
+          },
+        };
+      },
+    });
+    registry.register({
+      id: 'impact',
+      capabilities: ['impact'],
+      canHandle: (t) => t.kind === 'analyze_impact' || t.kind === 'revise_finding',
+      async execute(_t, ctx) {
+        return {
+          contributionId: 'impact-empty',
+          specialistId: 'impact',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [
+            {
+              code: 'IMPACT_NO_CONSEQUENCES',
+              message:
+                'Sin consecuencias defendibles con la evidencia autorizada; no se rellenó responsibility/behavior.',
+            },
+          ],
+          execution: {
+            status: 'invalid',
+            latencyMs: 1,
+            modelCalls: 1,
+            estimatedTokens: 2,
+          },
+        };
+      },
+    });
+    registry.register({
+      id: 'evidence-reviewer',
+      capabilities: ['evidence_review'],
+      canHandle: (t) => t.kind === 'review_evidence',
+      async execute(_t, ctx) {
+        return {
+          contributionId: 'er',
+          specialistId: 'evidence-reviewer',
+          snapshotId: ctx.snapshotId,
+          basedOnVersion: ctx.contextVersion,
+          findings: [],
+          evidenceRefs: [],
+          openQuestions: [],
+          limitations: [],
+          execution: {
+            status: 'ok',
+            latencyMs: 0,
+            modelCalls: 0,
+            estimatedTokens: 0,
+            message: '[]',
+          },
+        };
+      },
+    });
+
+    const result = await new ReasoningSupervisor().run({
+      operation: 'impact',
+      noModel: false,
+      context,
+      registry,
+      limits: resolveLimits({
+        maxModelCalls: 6,
+        executionTimeoutMs: 5_000,
+        specialistTimeoutMs: 2_000,
+      }),
+    });
+
+    const impactContrib = context
+      .getMutable()
+      .contributions.find((c) => c.specialistId === 'impact');
+    expect(
+      impactContrib?.limitations.some((l) => l.code === 'IMPACT_NO_CONSEQUENCES'),
+    ).toBe(true);
+    expect(result.modelCalls).toBeGreaterThanOrEqual(2);
+    const { publishableEntries } = await import(
+      '../src/reasoning/reasoning-ledger.js'
+    );
+    expect(
+      publishableEntries([
+        ...context.getMutable().claims,
+        ...context.getMutable().hypotheses,
+      ]),
+    ).toHaveLength(0);
   });
 });
