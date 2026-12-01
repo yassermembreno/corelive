@@ -2,6 +2,7 @@ import { randomUUID } from 'node:crypto';
 
 import type { AssembledContext } from '../context/context-assembler.js';
 import type { AnalysisLimits } from '../contracts/limits.js';
+import type { SemanticFacts } from '../tools/semantic-facts-extractor.js';
 import type { AnalysisSeed, EvidenceRegistryEntry } from './types.js';
 import {
   createReasoningContext,
@@ -58,6 +59,22 @@ export function seedReasoningContext(input: {
       }
     | undefined;
 
+  const semanticFactsPayload = assembled.promptPayload.semanticFacts as
+    | (SemanticFacts & { notice?: string })
+    | undefined;
+  const semanticFacts: SemanticFacts | null = semanticFactsPayload
+    ? {
+        symbolId: semanticFactsPayload.symbolId,
+        sourceRange: semanticFactsPayload.sourceRange,
+        parameters: semanticFactsPayload.parameters ?? [],
+        branches: semanticFactsPayload.branches ?? [],
+        returns: semanticFactsPayload.returns ?? [],
+        calls: semanticFactsPayload.calls ?? [],
+        transformations: semanticFactsPayload.transformations ?? [],
+        limitations: semanticFactsPayload.limitations ?? [],
+      }
+    : null;
+
   const analysisSeed: AnalysisSeed = {
     operation:
       assembled.derived.impact !== undefined ? 'impact' : 'explain',
@@ -87,6 +104,7 @@ export function seedReasoningContext(input: {
           truncated: untrusted.truncated,
         }
       : null,
+    semanticFacts,
   };
 
   return createReasoningContext({

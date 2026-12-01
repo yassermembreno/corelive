@@ -150,6 +150,31 @@ export function markUnderReview(
   };
 }
 
+/**
+ * Mark the prior RevisionRequested row as Superseded (append-only history).
+ * entriesNeedingRevision must not see superseded rows.
+ */
+export function markSuperseded(
+  prior: LedgerEntry,
+  atVersion: number,
+  specialistId: string,
+  revisedFindingId: string,
+): LedgerEntry {
+  return {
+    ...prior,
+    status: 'Superseded',
+    history: [
+      ...prior.history,
+      {
+        status: 'Superseded',
+        atVersion,
+        reason: `Superseded by revision ${revisedFindingId}`,
+        reviewerId: specialistId,
+      },
+    ],
+  };
+}
+
 /** Apply a revision contribution that references a prior finding. */
 export function markRevised(
   prior: LedgerEntry,

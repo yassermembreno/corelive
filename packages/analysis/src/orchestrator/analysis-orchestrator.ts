@@ -41,6 +41,10 @@ import {
   SourceEvidenceTool,
   type SourceEvidenceResult,
 } from '../tools/source-evidence-tool.js';
+import {
+  extractSemanticFacts,
+  type SemanticFacts,
+} from '../tools/semantic-facts-extractor.js';
 
 export type ReasoningMode = 'legacy' | 'supervised';
 
@@ -282,6 +286,7 @@ export class AnalysisOrchestrator {
 
     let sourceEvidence: SourceEvidenceResult | null = null;
     let untrustedSource: UntrustedSourceExcerpt | null = null;
+    let semanticFacts: SemanticFacts | null = null;
 
     if (this.deps.repositoryRoot) {
       sourceEvidence = await this.sourceEvidenceTool.retrieve({
@@ -307,6 +312,17 @@ export class AnalysisOrchestrator {
           content: sourceEvidence.content,
           truncated: sourceEvidence.truncated,
         };
+        const start =
+          sourceEvidence.startLine ?? node.location.startLine ?? 1;
+        semanticFacts = extractSemanticFacts({
+          symbolId: node.id,
+          filePath: sourceEvidence.filePath ?? node.location.filePath,
+          content: sourceEvidence.content,
+          startLine: start,
+          endLine: sourceEvidence.endLine ?? node.location.endLine,
+          symbolName: node.name,
+          nodeType: node.type,
+        });
       }
     }
 
@@ -315,6 +331,7 @@ export class AnalysisOrchestrator {
       derived,
       this.limits,
       untrustedSource,
+      semanticFacts,
     );
     const limitations = baseLimitations(
       request.operation,

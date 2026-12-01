@@ -42,12 +42,25 @@ export type SupervisorFinishReason =
   | 'query_no_specialists'
   | 'pending_review';
 
+export type SupervisorConvergenceMetrics = {
+  revisionAttempts: number;
+  duplicateRevisionsAvoided: number;
+  mergeConflicts: number;
+  mergeRejected: number;
+  acceptedFindings: number;
+  rejectedFindings: number;
+  pendingRevisionFindings: number;
+  modelCalls: number;
+  latencyMs: number;
+};
+
 export type SupervisorRunResult = {
   context: SharedReasoningContext;
   finishReason: SupervisorFinishReason;
   modelCalls: number;
   estimatedTokens: number;
   limitations: Array<{ code: string; message: string }>;
+  metrics: SupervisorConvergenceMetrics;
 };
 
 function withTimeout<T>(
@@ -102,6 +115,17 @@ export class ReasoningSupervisor {
     const strategy = input.strategy ?? this.defaultStrategy;
     const limitations: Array<{ code: string; message: string }> = [];
     const started = Date.now();
+    const metrics: SupervisorConvergenceMetrics = {
+      revisionAttempts: 0,
+      duplicateRevisionsAvoided: 0,
+      mergeConflicts: 0,
+      mergeRejected: 0,
+      acceptedFindings: 0,
+      rejectedFindings: 0,
+      pendingRevisionFindings: 0,
+      modelCalls: 0,
+      latencyMs: 0,
+    };
     const execController = new AbortController();
     const execTimer = setTimeout(
       () => execController.abort(),
@@ -188,29 +212,49 @@ export class ReasoningSupervisor {
           const { specialist, task, contribution, error, contextVersion } =
             item;
 
+          const specialistStatus = error ? 'failed' : 'completed';
           this.recordSpecialist(context, {
             specialistId: specialist.id,
             taskId: task.taskId,
-            status: error ? 'failed' : 'completed',
+            status: specialistStatus,
             error,
             modelCalls: contribution?.execution.modelCalls ?? 0,
             estimatedTokens: contribution?.execution.estimatedTokens ?? 0,
             latencyMs: contribution?.execution.latencyMs ?? 0,
           });
 
-          const key = taskIdempotencyKey({
-            specialistId: specialist.id,
-            taskId: task.taskId,
-            basedOnVersion: contextVersion,
-            feedback: task.feedback,
-          });
-          context.getMutable().executionState.completedTaskKeys.push(key);
+          if (task.kind === 'revise_finding') {
+            metrics.revisionAttempts += 1;
+          }
 
           if (error || !contribution) {
             limitations.push({
               code: 'SPECIALIST_FAILED',
               message: `${specialist.id}: ${error ?? 'no contribution'}`,
             });
+            logger?.log({
+              operation: operation === 'query' ? 'explain' : operation,
+              latencyMs: contribution?.execution.latencyMs ?? 0,
+              result: 'error',
+              specialistResult: specialistStatus,
+              mergeStatus: 'skipped',
+              executionId: context.executionId,
+              specialistId: specialist.id,
+              taskId: task.taskId,
+              findingId: task.targetFindingId,
+              contextVersion,
+              message: error ?? 'no contribution',
+            });
+            // Failed specialist still consumes idempotency for this task id
+            // so we do not infinite-retry hard failures.
+            const failKey = taskIdempotencyKey({
+              specialistId: specialist.id,
+              taskId: task.taskId,
+              basedOnVersion: contextVersion,
+              feedback: task.feedback,
+              reviewRounds: this.reviewRoundsFor(task, context),
+            });
+            context.getMutable().executionState.completedTaskKeys.push(failKey);
             continue;
           }
 
@@ -229,6 +273,11 @@ export class ReasoningSupervisor {
             data.claims = applied.claims;
             data.hypotheses = applied.hypotheses;
             context.markReviewed(reviewedAt);
+
+            for (const d of decisions) {
+              if (d.status === 'Accepted') metrics.acceptedFindings += 1;
+              if (d.status === 'Rejected') metrics.rejectedFindings += 1;
+            }
 
             const unresolved = [
               ...data.claims,
@@ -252,12 +301,86 @@ export class ReasoningSupervisor {
               contribution.basedOnVersion,
           };
           const merged = await this.merger.merge(context, stamped);
+          const mergeStatus = merged.ok
+            ? 'ok'
+            : merged.code === 'VERSION_CONFLICT'
+              ? 'conflict'
+              : 'rejected';
+
           if (!merged.ok) {
+            metrics.mergeRejected += 1;
+            if (merged.code === 'VERSION_CONFLICT') {
+              metrics.mergeConflicts += 1;
+            }
             limitations.push({
               code: 'MERGE_REJECTED',
               message: `${merged.code}: ${merged.reason}`,
             });
+            logger?.log({
+              operation: operation === 'query' ? 'explain' : operation,
+              latencyMs: contribution.execution.latencyMs,
+              result: 'invalid',
+              specialistResult: contribution.execution.status,
+              mergeStatus,
+              rebaseStatus: contribution.rebasedFromVersion
+                ? 'attempted'
+                : 'none',
+              executionId: context.executionId,
+              specialistId: specialist.id,
+              taskId: task.taskId,
+              findingId: task.targetFindingId,
+              contextVersion,
+              reviewFeedbackHash: task.feedback
+                ? taskIdempotencyKey({
+                    specialistId: specialist.id,
+                    taskId: 'feedback',
+                    basedOnVersion: 0,
+                    feedback: task.feedback,
+                  }).slice(-12)
+                : undefined,
+              message: `${merged.code}: ${merged.reason}`.slice(0, 120),
+            });
+            // MERGE_REJECTED on revise must NOT consume the idempotency cupo.
+            if (task.kind !== 'revise_finding') {
+              const key = taskIdempotencyKey({
+                specialistId: specialist.id,
+                taskId: task.taskId,
+                basedOnVersion: contextVersion,
+                feedback: task.feedback,
+                reviewRounds: this.reviewRoundsFor(task, context),
+              });
+              context.getMutable().executionState.completedTaskKeys.push(key);
+            } else {
+              metrics.duplicateRevisionsAvoided += 0;
+            }
+            continue;
           }
+
+          const key = taskIdempotencyKey({
+            specialistId: specialist.id,
+            taskId: task.taskId,
+            basedOnVersion: contextVersion,
+            feedback: task.feedback,
+            reviewRounds: this.reviewRoundsFor(task, context),
+          });
+          context.getMutable().executionState.completedTaskKeys.push(key);
+
+          logger?.log({
+            operation: operation === 'query' ? 'explain' : operation,
+            latencyMs: contribution.execution.latencyMs,
+            result: 'ok',
+            specialistResult: contribution.execution.status,
+            mergeStatus: 'ok',
+            rebaseStatus: merged.rebased ? 'rebased' : 'none',
+            executionId: context.executionId,
+            specialistId: specialist.id,
+            taskId: task.taskId,
+            findingId: task.targetFindingId,
+            contextVersion: merged.contextVersion,
+            modelCalls: contribution.execution.modelCalls,
+            finishReason: undefined,
+            message: undefined,
+          });
         }
       }
 
@@ -268,14 +391,47 @@ export class ReasoningSupervisor {
       clearTimeout(execTimer);
     }
 
-    const budget = context.getMutable().executionState.budget;
+    const data = context.getMutable();
+    const budget = data.executionState.budget;
+    metrics.modelCalls = budget.modelCallsUsed;
+    metrics.latencyMs = Date.now() - started;
+    metrics.pendingRevisionFindings = [
+      ...data.claims,
+      ...data.hypotheses,
+    ].filter((e) => e.status === 'RevisionRequested').length;
+    metrics.acceptedFindings = Math.max(
+      metrics.acceptedFindings,
+      [...data.claims, ...data.hypotheses].filter((e) => e.status === 'Accepted')
+        .length,
+    );
+    metrics.rejectedFindings = Math.max(
+      metrics.rejectedFindings,
+      [...data.claims, ...data.hypotheses].filter(
+        (e) => e.status === 'Rejected' || e.status === 'Superseded',
+      ).length,
+    );
+
     return {
       context,
-      finishReason: context.getMutable().executionState.finishReason ?? 'complete',
+      finishReason: data.executionState.finishReason ?? 'complete',
       modelCalls: budget.modelCallsUsed,
       estimatedTokens: budget.estimatedTokensUsed,
       limitations,
+      metrics,
     };
+  }
+
+  private reviewRoundsFor(
+    task: SpecialistTask,
+    context: SharedReasoningContext,
+  ): number {
+    if (!task.targetFindingId) return 0;
+    const entry =
+      context.getMutable().claims.find((c) => c.findingId === task.targetFindingId) ??
+      context
+        .getMutable()
+        .hypotheses.find((h) => h.findingId === task.targetFindingId);
+    return entry?.reviewRounds ?? 0;
   }
 
   private readyTasks(
@@ -289,9 +445,17 @@ export class ReasoningSupervisor {
         .executionState.specialists.filter((s) => s.status === 'completed')
         .map((s) => s.taskId),
     );
-    return tasks.filter((t) =>
+    const ready = tasks.filter((t) =>
       t.dependsOn.every((dep) => completedTaskIds.has(dep)),
     );
+    // Serialize revise_finding: at most one per wave so Impact does not fan
+    // out N parallel model calls on the same frozen contextVersion.
+    const revises = ready.filter((t) => t.kind === 'revise_finding');
+    const nonRevises = ready.filter((t) => t.kind !== 'revise_finding');
+    if (revises.length <= 1) {
+      return ready;
+    }
+    return [...nonRevises, revises[0]!];
   }
 
   private async runTask(input: {
@@ -334,7 +498,7 @@ export class ReasoningSupervisor {
         input.limits.specialistTimeoutMs,
         input.signal,
       );
-      // Single centralized completion event — specialists must not also log ok.
+      // Specialist completion only — mergeStatus is logged after ContributionMerger.
       // Never dump review decision payloads or source excerpts into logs.
       const safeMessage =
         specialist.id === 'evidence-reviewer'
@@ -346,9 +510,14 @@ export class ReasoningSupervisor {
         operation: input.operation === 'query' ? 'explain' : input.operation,
         latencyMs: contribution.execution.latencyMs,
         result: contribution.execution.status,
+        specialistResult: contribution.execution.status,
+        mergeStatus: 'skipped',
         executionId: input.context.executionId,
         specialistId: specialist.id,
+        taskId: input.task.taskId,
+        findingId: input.task.targetFindingId,
         contextVersion,
+        modelCalls: contribution.execution.modelCalls,
         message: safeMessage,
       });
       return { specialist, task: input.task, contribution, contextVersion };
@@ -358,8 +527,12 @@ export class ReasoningSupervisor {
         operation: input.operation === 'query' ? 'explain' : input.operation,
         latencyMs: 0,
         result: 'error',
+        specialistResult: 'error',
+        mergeStatus: 'skipped',
         executionId: input.context.executionId,
         specialistId: specialist.id,
+        taskId: input.task.taskId,
+        findingId: input.task.targetFindingId,
         contextVersion,
         message,
       });

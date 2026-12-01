@@ -87,6 +87,15 @@ export {
   type SymbolBodyMatch,
 } from './tools/symbol-body-resolver.js';
 export {
+  extractSemanticFacts,
+  type SemanticFacts,
+  type ParameterFact,
+  type BranchFact,
+  type ReturnFact,
+  type CallFact,
+  type TransformationFact,
+} from './tools/semantic-facts-extractor.js';
+export {
   presentReport,
   type PresentReportOptions,
   type SourceEvidencePresentation,

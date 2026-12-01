@@ -11,6 +11,16 @@ export type AnalysisLogEvent = {
   executionId?: string;
   specialistId?: string;
   contextVersion?: number;
+  taskId?: string;
+  findingId?: string;
+  revisionRound?: number;
+  reviewFeedbackHash?: string;
+  modelCalls?: number;
+  /** Specialist execution outcome (distinct from merge). */
+  specialistResult?: 'ok' | 'invalid' | 'timeout' | 'skipped' | 'error' | 'completed' | 'failed';
+  mergeStatus?: 'ok' | 'rejected' | 'conflict' | 'skipped';
+  rebaseStatus?: 'none' | 'rebased' | 'attempted';
+  finishReason?: string;
 };
 
 export type AnalysisLogger = {

@@ -82,11 +82,13 @@ export function taskIdempotencyKey(input: {
   taskId: string;
   basedOnVersion: number;
   feedback?: string;
+  reviewRounds?: number;
 }): string {
   return [
     input.specialistId,
     input.taskId,
     String(input.basedOnVersion),
+    `r${input.reviewRounds ?? 0}`,
     feedbackHash(input.feedback),
   ].join('::');
 }
@@ -263,26 +265,42 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       });
     }
 
-    // Revisions: at most one revision task per claim.
+    // Revisions: one revise_finding per finding+round; at most one per
+    // specialistId in this wave (serialize Impact/Code revises).
     const needingRevision = entriesNeedingRevision(
       [...context.claims, ...context.hypotheses],
       limits.maxReviewRounds,
     );
+    const reviseSpecialistsSeen = new Set<string>();
     for (const entry of needingRevision) {
       if (entry.reviewRounds > limits.maxReviewRounds) {
         continue;
       }
-      const taskId = `revise-${entry.findingId}`;
+      if (reviseSpecialistsSeen.has(entry.specialistId)) {
+        continue;
+      }
+      const taskId = `revise-${entry.findingId}-r${entry.reviewRounds}`;
       const key = taskIdempotencyKey({
         specialistId: entry.specialistId,
         taskId,
         basedOnVersion: context.contextVersion,
         feedback: entry.reviewFeedback,
+        reviewRounds: entry.reviewRounds,
       });
       if (completed.has(key)) {
         continue;
       }
       if (tasks.some((t) => t.targetFindingId === entry.findingId)) {
+        continue;
+      }
+      // Deduplicate in-flight: skip if the same finding+round is already running.
+      const inFlight = context.executionState.specialists.some(
+        (s) =>
+          s.specialistId === entry.specialistId &&
+          s.taskId === taskId &&
+          (s.status === 'pending' || s.status === 'running'),
+      );
+      if (inFlight) {
         continue;
       }
       const cap: Capability =
@@ -299,6 +317,7 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
         feedback: entry.reviewFeedback,
         dependsOn: [],
       });
+      reviseSpecialistsSeen.add(entry.specialistId);
     }
 
     const filtered = tasks.filter((t) => {

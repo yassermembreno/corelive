@@ -22,7 +22,9 @@ import { estimateTokensFromText } from '../types.js';
 import {
   isExcerptEcho,
   isTrivialHypothesisText,
+  reviewAgainstSemanticFacts,
 } from './hypothesis-quality.js';
+import type { SemanticFacts } from '../../tools/semantic-facts-extractor.js';
 
 const PROMPT_VERSION = 'v1';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -89,6 +91,9 @@ export class CodeSpecialist implements Specialist {
       '',
       'Authorized context JSON:',
       JSON.stringify(seed.promptPayload),
+      seed.semanticFacts
+        ? `\nSemanticFacts (contraste obligatorio parámetros≠retornos):\n${JSON.stringify(seed.semanticFacts)}`
+        : '',
       feedbackBlock,
       '',
       'Code specialist constraints:',
@@ -97,6 +102,7 @@ export class CodeSpecialist implements Specialist {
       '- Cite only authorized evidence ids.',
       '- Keep functional statements as hypotheses.',
       '- Write hypothesis text in Spanish.',
+      '- Contrast semanticFacts.parameters vs .returns vs .branches; no input/return confusion.',
     ].join('\n');
 
     try {
@@ -130,6 +136,7 @@ export class CodeSpecialist implements Specialist {
         seed.authorizedIds.evidenceIds,
         seed.authorizedIds.nodeIds,
         excerpt,
+        seed.semanticFacts ?? null,
       );
 
       return {
@@ -178,6 +185,7 @@ export class CodeSpecialist implements Specialist {
     evidenceIds: string[],
     nodeIds: string[],
     excerpt: string | null,
+    semanticFacts: SemanticFacts | null,
   ): HypothesisFinding[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return [];
@@ -196,6 +204,10 @@ export class CodeSpecialist implements Specialist {
       const text = typeof h.text === 'string' ? h.text.trim() : '';
       if (!text) return;
       if (isTrivialHypothesisText(text) || isExcerptEcho(text, excerpt)) {
+        return;
+      }
+      const against = reviewAgainstSemanticFacts(text, semanticFacts, field);
+      if (against && against.status !== 'Accepted') {
         return;
       }
       const refs = Array.isArray(h.evidenceRefs)

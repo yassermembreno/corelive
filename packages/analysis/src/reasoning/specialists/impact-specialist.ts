@@ -159,6 +159,20 @@ export class ImpactSpecialist implements Specialist {
 
       const excerpt = seed.untrustedSource?.content ?? null;
       const findings = this.consequencesFromRaw(raw, task, seed, excerpt);
+      const limitations = [
+        {
+          code: 'PATH_NOT_FAILURE',
+          message:
+            'Las hipótesis de impacto reflejan candidatos estructurales, no fallos de producción confirmados.',
+        },
+      ];
+      if (findings.length === 0) {
+        limitations.push({
+          code: 'IMPACT_NO_CONSEQUENCES',
+          message:
+            'Sin consecuencias defendibles con la evidencia autorizada; no se rellenó responsibility/behavior.',
+        });
+      }
       return {
         contributionId: randomUUID(),
         specialistId: this.id,
@@ -168,15 +182,9 @@ export class ImpactSpecialist implements Specialist {
         findings,
         evidenceRefs: [],
         openQuestions: [],
-        limitations: [
-          {
-            code: 'PATH_NOT_FAILURE',
-            message:
-              'Las hipótesis de impacto reflejan candidatos estructurales, no fallos de producción confirmados.',
-          },
-        ],
+        limitations,
         execution: {
-          status: 'ok',
+          status: findings.length > 0 ? 'ok' : 'invalid',
           latencyMs: Date.now() - started,
           modelCalls: 1,
           estimatedTokens,

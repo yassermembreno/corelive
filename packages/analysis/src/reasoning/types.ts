@@ -2,6 +2,7 @@ import type {
   Limitation,
   RelationClaim,
 } from '../contracts/analysis-report.js';
+import type { SemanticFacts } from '../tools/semantic-facts-extractor.js';
 
 export type RelationPredicate =
   | 'CALLS'
@@ -17,7 +18,8 @@ export type ClaimReviewStatus =
   | 'Accepted'
   | 'RevisionRequested'
   | 'Revised'
-  | 'Rejected';
+  | 'Rejected'
+  | 'Superseded';
 
 export type EvidenceRef = {
   evidenceId?: string;
@@ -159,6 +161,8 @@ export type AnalysisSeed = {
     content: string;
     truncated?: boolean;
   } | null;
+  /** Deterministic AST facts (params/branches/returns); not graph-authorizing. */
+  semanticFacts?: SemanticFacts | null;
 };
 
 export type SpecialistExecutionRecord = {

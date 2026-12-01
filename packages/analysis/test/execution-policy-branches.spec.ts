@@ -68,7 +68,7 @@ describe('execution policy branches', () => {
 
     context.getMutable().executionState.specialists.push({
       specialistId: 'code',
-      taskId: 'revise-revise-me',
+      taskId: 'revise-revise-me-r1',
       status: 'completed',
       modelCalls: 1,
       estimatedTokens: 5,

@@ -12,7 +12,7 @@ Contrato (solo consecuencias; no repitas la explicación funcional del Code Spec
   "consequences": [
     {
       "kind": "hypothesis",
-      "text": "Componente candidato: … Consecuencia posible: … Justificación: … Incertidumbre: …",
+      "text": "Componente candidato: … Cambio hipotético: … Justificación estructural: … Incertidumbre: …",
       "evidenceRefs": ["..."]
     }
   ]
@@ -22,9 +22,13 @@ Idioma: español.
 
 Cada consecuencia debe incluir:
 - Componente(s) candidato(s) a revisión (nombre o rol estructural).
-- Posible consecuencia de un cambio de comportamiento.
-- Justificación ligada a evidencia (CALLS / IMPORTS / REFERENCES sin confundirlas).
+- Cambio hipotético de comportamiento (no fallo inventado).
+- Justificación estructural (CALLS ≠ IMPORTS ≠ REFERENCES).
 - Incertidumbres o limitaciones (alcance del grafo, ausencia de callers, etc.).
+
+Si no hay consecuencias defendibles con la evidencia autorizada:
+- Devuelve consequences: [] y no rellenes responsibility/behavior.
+- El runtime registrará una limitation explícita (no inventes impacto).
 
 Reglas:
 - Consume hallazgos estructurales y funcionales provisionales del contexto; no inventes aristas.

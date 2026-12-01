@@ -1,6 +1,7 @@
 import {
   createLedgerEntry,
   markRevised,
+  markSuperseded,
 } from './reasoning-ledger.js';
 import type { SharedReasoningContext } from './shared-reasoning-context.js';
 import type {
@@ -312,10 +313,30 @@ export class ContributionMerger {
 
       let entry: LedgerEntry;
       if (finding.revisesId) {
+        const priorClaimIdx = data.claims.findIndex(
+          (c) => c.findingId === finding.revisesId,
+        );
+        const priorHypoIdx = data.hypotheses.findIndex(
+          (h) => h.findingId === finding.revisesId,
+        );
         const prior =
-          data.claims.find((c) => c.findingId === finding.revisesId) ??
-          data.hypotheses.find((h) => h.findingId === finding.revisesId);
+          priorClaimIdx >= 0
+            ? data.claims[priorClaimIdx]
+            : priorHypoIdx >= 0
+              ? data.hypotheses[priorHypoIdx]
+              : undefined;
         if (prior) {
+          const superseded = markSuperseded(
+            prior,
+            data.contextVersion,
+            working.specialistId,
+            finding.id,
+          );
+          if (priorClaimIdx >= 0) {
+            data.claims[priorClaimIdx] = superseded;
+          } else if (priorHypoIdx >= 0) {
+            data.hypotheses[priorHypoIdx] = superseded;
+          }
           entry = markRevised(
             prior,
             finding,
@@ -355,6 +376,42 @@ export class ContributionMerger {
       ...working,
       mergedAtVersion: data.contextVersion + 1,
     };
+
+    // Do not bump the blackboard when a revision merge accepts nothing while
+    // the specialist still has RevisionRequested targets (avoids empty version churn).
+    const revisesTargets = working.findings
+      .map((f) => f.revisesId)
+      .filter((id): id is string => Boolean(id));
+    const specialistStillPendingRevision = [
+      ...data.claims,
+      ...data.hypotheses,
+    ].some(
+      (e) =>
+        e.status === 'RevisionRequested' &&
+        e.specialistId === working.specialistId,
+    );
+    const stillNeedsRevision =
+      acceptedFindingIds.length === 0 &&
+      specialistStillPendingRevision &&
+      (revisesTargets.length > 0 || working.findings.length === 0);
+
+    if (stillNeedsRevision && newClaimEntries.length === 0 && newHypoEntries.length === 0) {
+      data.openQuestions.push(...stamped.openQuestions);
+      data.contributions.push({
+        ...stamped,
+        mergedAtVersion: data.contextVersion,
+      });
+      data.executionState.budget.modelCallsUsed += stamped.execution.modelCalls;
+      data.executionState.budget.estimatedTokensUsed +=
+        stamped.execution.estimatedTokens;
+      return {
+        ok: true,
+        contextVersion: data.contextVersion,
+        acceptedFindingIds,
+        rejectedReasons,
+        rebased,
+      };
+    }
 
     data.claims.push(...newClaimEntries);
     data.hypotheses.push(...newHypoEntries);

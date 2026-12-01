@@ -8,6 +8,7 @@ export {
   createLedgerEntry,
   entriesNeedingRevision,
   markRevised,
+  markSuperseded,
   markUnderReview,
   publishableEntries,
   type LedgerOptions,
@@ -59,6 +60,7 @@ export {
 } from './types.js';
 export {
   ReasoningSupervisor,
+  type SupervisorConvergenceMetrics,
   type SupervisorFinishReason,
   type SupervisorRunInput,
   type SupervisorRunResult,
@@ -76,6 +78,7 @@ export {
   DeterministicSemanticReviewer,
   isExcerptEcho,
   isTrivialHypothesisText,
+  reviewAgainstSemanticFacts,
   type SemanticHypothesisReviewer,
   type SemanticReviewDecision,
 } from './specialists/hypothesis-quality.js';

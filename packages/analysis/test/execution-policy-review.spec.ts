@@ -161,9 +161,10 @@ describe('DeterministicPlanningStrategy review scheduling', () => {
     context.getMutable().executionState.completedTaskKeys.push(
       taskIdempotencyKey({
         specialistId: 'code',
-        taskId: 'revise-revise-done',
+        taskId: 'revise-revise-done-r1',
         basedOnVersion: context.contextVersion,
         feedback: 'ok',
+        reviewRounds: 1,
       }),
     );
 

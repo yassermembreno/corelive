@@ -366,7 +366,7 @@ export class EvidenceReviewer implements Specialist {
       }
     }
 
-    // Level 2 — semantic quality (optional LLM behind the interface).
+    // Level 2 — semantic quality vs SemanticFacts (optional LLM after this).
     const excerpt = seed?.untrustedSource?.content ?? null;
     const peers = peerTexts.filter((t) => t !== finding.text);
     const semantic = await this.semantic.review({
@@ -374,6 +374,7 @@ export class EvidenceReviewer implements Specialist {
       field: finding.field,
       excerpt,
       peerTexts: peers,
+      semanticFacts: seed?.semanticFacts ?? null,
     });
 
     return {

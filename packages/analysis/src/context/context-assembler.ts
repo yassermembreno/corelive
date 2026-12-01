@@ -11,6 +11,7 @@ import {
   type AuthorizedRelation,
 } from '../specialist/output-validator.js';
 import type { TypedReach } from '../tools/dependency-tool.js';
+import type { SemanticFacts } from '../tools/semantic-facts-extractor.js';
 
 export type UntrustedSourceExcerpt = {
   filePath: string;
@@ -159,6 +160,7 @@ export function assembleContext(
   derived: DerivedBlock,
   limits: AnalysisLimits,
   untrustedSource?: UntrustedSourceExcerpt | null,
+  semanticFacts?: SemanticFacts | null,
 ): AssembledContext {
   const limitedObserved: ObservedBlock = {
     ...observed,
@@ -208,6 +210,14 @@ export function assembleContext(
       status: untrustedSource.status,
       truncated: untrustedSource.truncated ?? false,
       content: untrustedSource.content,
+    };
+  }
+
+  if (semanticFacts) {
+    promptPayload.semanticFacts = {
+      notice:
+        'DETERMINISTIC AST FACTS. Parameters are inputs; returns are outputs. Do not treat parameter types as return types. External calls do not authorize strong return typing.',
+      ...semanticFacts,
     };
   }
 
