@@ -85,6 +85,67 @@ describe('phase2 analysis CLI', () => {
     }
   }, 120_000);
 
+  it('prints human-readable Spanish output by default', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'corelive-phase2-human-'));
+    try {
+      const index = await runCli(['index', miniRepo], {
+        CORELIVE_DATA_DIR: dataDir,
+      });
+      expect(index.code).toBe(0);
+
+      const impact = await runCli(
+        ['analyze', 'impact', '.reserve()', '--no-model', '--depth', '3'],
+        { CORELIVE_DATA_DIR: dataDir },
+      );
+      expect(impact.code).toBe(0);
+      expect(impact.stdout).toContain('Análisis de impacto:');
+      expect(impact.stdout).toContain('Ubicación:');
+      expect(impact.stdout).toContain('Limitaciones:');
+      expect(impact.stdout).not.toMatch(/Operation: impact/);
+      expect(() => JSON.parse(impact.stdout)).toThrow();
+
+      const explain = await runCli(['explain', '.reserve()', '--no-model'], {
+        CORELIVE_DATA_DIR: dataDir,
+      });
+      expect(explain.code).toBe(0);
+      expect(explain.stdout).toContain('Explicación:');
+      expect(explain.stdout).toContain('--repo');
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
+  it('keeps --json contract without sourceEvidence field', async () => {
+    const dataDir = mkdtempSync(join(tmpdir(), 'corelive-phase2-json-'));
+    try {
+      const index = await runCli(['index', miniRepo], {
+        CORELIVE_DATA_DIR: dataDir,
+      });
+      expect(index.code).toBe(0);
+
+      const explain = await runCli(
+        [
+          'explain',
+          '.reserve()',
+          '--no-model',
+          '--json',
+          '--repo',
+          miniRepo,
+        ],
+        { CORELIVE_DATA_DIR: dataDir },
+      );
+      expect(explain.code).toBe(0);
+      const report = JSON.parse(explain.stdout);
+      expect(report.operation).toBe('explain');
+      expect(report).not.toHaveProperty('sourceEvidence');
+      expect(report.observed).toBeTruthy();
+      expect(report.derived).toBeTruthy();
+      expect(Array.isArray(report.limitations)).toBe(true);
+    } finally {
+      rmSync(dataDir, { recursive: true, force: true });
+    }
+  }, 120_000);
+
   it('strips pnpm -- before analysis flags', () => {
     const argv = argvForCommander([
       'node',

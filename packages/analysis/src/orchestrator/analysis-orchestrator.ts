@@ -4,6 +4,7 @@ import { EdgeType, type KnowledgeSnapshot } from '@corelive/domain';
 import {
   assembleContext,
   emptyOutgoingByType,
+  type UntrustedSourceExcerpt,
 } from '../context/context-assembler.js';
 import type { AnalysisRequest } from '../contracts/analysis-request.js';
 import type {
@@ -22,12 +23,21 @@ import {
   type ComponentQueryResult,
 } from '../tools/component-query-tool.js';
 import { DependencyTool } from '../tools/dependency-tool.js';
+import {
+  SourceEvidenceTool,
+  type SourceEvidenceResult,
+} from '../tools/source-evidence-tool.js';
 
 export type AnalysisDependencies = {
   graphRepository: ConstructorParameters<typeof ComponentQueryTool>[0];
   model?: LanguageModel | null;
   logger?: AnalysisLogger;
   limits?: Partial<AnalysisLimits>;
+  /**
+   * Explicit checkout root for SourceEvidenceTool.
+   * Never inferred from SourceIdentity.repositoryUri or the source catalog.
+   */
+  repositoryRoot?: string;
 };
 
 export type AnalysisFailure =
@@ -168,9 +178,17 @@ function baseLimitations(
   return limitations;
 }
 
+export type AnalysisSuccess = {
+  ok: true;
+  value: AnalysisReport;
+  /** Present when repositoryRoot was provided; never folded into AnalysisReport. */
+  sourceEvidence?: SourceEvidenceResult | null;
+};
+
 export class AnalysisOrchestrator {
   private readonly componentTool: ComponentQueryTool;
   private readonly dependencyTool = new DependencyTool();
+  private readonly sourceEvidenceTool = new SourceEvidenceTool();
   private readonly specialist: ExplanationSpecialist;
   private readonly limits: AnalysisLimits;
 
@@ -186,10 +204,7 @@ export class AnalysisOrchestrator {
 
   async run(
     request: AnalysisRequest,
-  ): Promise<
-    | { ok: true; value: AnalysisReport }
-    | { ok: false; error: AnalysisFailure }
-  > {
+  ): Promise<AnalysisSuccess | { ok: false; error: AnalysisFailure }> {
     const started = Date.now();
     const component = await this.componentTool.query(
       request.symbol,
@@ -204,6 +219,7 @@ export class AnalysisOrchestrator {
     const maxDepth = request.maxDepth ?? this.limits.maxDepth;
     const snapshot = component.value.snapshot;
     const nodeId = component.value.node.id;
+    const node = component.value.node;
 
     const derived =
       request.operation === 'explain'
@@ -223,7 +239,41 @@ export class AnalysisOrchestrator {
           );
 
     const observed = toObserved(snapshot.id, component.value);
-    const assembled = assembleContext(observed, derived, this.limits);
+
+    let sourceEvidence: SourceEvidenceResult | null = null;
+    let untrustedSource: UntrustedSourceExcerpt | null = null;
+
+    if (this.deps.repositoryRoot) {
+      sourceEvidence = await this.sourceEvidenceTool.retrieve({
+        snapshot,
+        filePath: node.location.filePath,
+        startLine: node.location.startLine,
+        endLine: node.location.endLine,
+        repositoryRoot: this.deps.repositoryRoot,
+        limits: this.limits,
+      });
+      if (
+        (sourceEvidence.status === 'verified' ||
+          sourceEvidence.status === 'partial') &&
+        sourceEvidence.content
+      ) {
+        untrustedSource = {
+          filePath: sourceEvidence.filePath ?? node.location.filePath,
+          startLine: sourceEvidence.startLine,
+          endLine: sourceEvidence.endLine,
+          status: sourceEvidence.status,
+          content: sourceEvidence.content,
+          truncated: sourceEvidence.truncated,
+        };
+      }
+    }
+
+    const assembled = assembleContext(
+      observed,
+      derived,
+      this.limits,
+      untrustedSource,
+    );
     const limitations = baseLimitations(
       request.operation,
       assembled.derived,
@@ -272,6 +322,10 @@ export class AnalysisOrchestrator {
       },
     };
 
-    return { ok: true, value: report };
+    return {
+      ok: true,
+      value: report,
+      sourceEvidence,
+    };
   }
 }

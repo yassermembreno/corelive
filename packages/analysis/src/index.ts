@@ -1,4 +1,8 @@
-export { runAnalysis, type RunAnalysisDependencies } from './run-analysis.js';
+export {
+  runAnalysis,
+  type RunAnalysisDependencies,
+  type RunAnalysisResult,
+} from './run-analysis.js';
 export {
   AnalysisRequestSchema,
   type AnalysisRequest,
@@ -33,6 +37,7 @@ export {
   AnalysisOrchestrator,
   type AnalysisDependencies,
   type AnalysisFailure,
+  type AnalysisSuccess,
 } from './orchestrator/analysis-orchestrator.js';
 export { ComponentQueryTool } from './tools/component-query-tool.js';
 export { DependencyTool } from './tools/dependency-tool.js';
@@ -41,11 +46,29 @@ export {
   classifyEvidence,
 } from './tools/evidence-tool.js';
 export {
+  SourceEvidenceTool,
+  isPathInsideRoot,
+  hashSourceContent,
+  resolveSafeRepoPath,
+  type SourceEvidenceResult,
+  type SourceEvidenceRequest,
+  type SourceEvidenceStatus,
+} from './tools/source-evidence-tool.js';
+export {
+  presentReport,
+  type PresentReportOptions,
+  type SourceEvidencePresentation,
+} from './present/report-presenter.js';
+export {
   ExplanationSpecialist,
   PROMPT_VERSION,
 } from './specialist/explanation-specialist.js';
 export { OllamaAdapter } from './specialist/ollama-adapter.js';
 export type { LanguageModel } from './specialist/language-model.js';
+export {
+  LanguageModelError,
+  LanguageModelTimeoutError,
+} from './specialist/language-model.js';
 export {
   validateInferred,
   validateClaimsAgainstGraph,

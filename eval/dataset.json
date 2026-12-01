@@ -126,6 +126,16 @@
       "expect": {
         "motivationNulledWhenNoRationale": true
       }
+    },
+    {
+      "id": "human-presenter-fidelity",
+      "operation": "impact",
+      "symbol": "gamma",
+      "maxDepth": 3,
+      "expect": {
+        "ok": true,
+        "presenterFidelity": true
+      }
     }
   ]
 }

@@ -9,9 +9,11 @@ AnalysisOrchestrator
           +-- ComponentQueryTool
           +-- DependencyTool
           +-- EvidenceTool
+          +-- SourceEvidenceTool  (optional; explicit repositoryRoot)
           |
           v
-ContextAssembler  (authorized ids + untrusted data envelope)
+ContextAssembler  (authorized ids + untrusted data envelope
+                   + optional untrustedSource excerpt)
           |
           v
 ExplanationSpecialist  (optional LanguageModel port)
@@ -21,7 +23,12 @@ OutputValidator  (Zod + id allow-list)
           |
           v
 AnalysisReport { observed, derived, inferred, limitations }
+          |
+          v
+ReportPresenter  (deterministic Spanish text; outside the model)
 ```
+
+`ReportPresenter` never calls a language model. Source excerpts enter the specialist payload as `untrustedSource` and do not authorize new graph edges. See [`docs/analysis/human-readable-report.md`](../analysis/human-readable-report.md).
 
 ## Knowledge separation
 
@@ -53,7 +60,8 @@ Reachability is not a confirmed production failure. Each EdgeType is walked inde
 - Port: `LanguageModel.complete({ system, prompt, timeoutMs })`
 - Adapter: Ollama (`CORELIVE_OLLAMA_HOST`, `CORELIVE_MODEL`)
 - Prompts: `packages/analysis/prompts/v1/`
-- Repository text is untrusted data; instructions inside comments/tests/docs are ignored
+- Repository text is untrusted data; instructions inside comments/tests/docs/source excerpts are ignored
+- Optional `untrustedSource` may support responsibility/behavior hypotheses; relational `claims` still require `authorizedRelations`
 - Logging records operation, latency, and result codes without dumping secrets or source
 
 ## Test evidence

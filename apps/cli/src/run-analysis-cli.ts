@@ -2,10 +2,15 @@ import {
   runAnalysis,
   OllamaAdapter,
   consoleAnalysisLogger,
+  presentReport,
   type AnalysisReport,
+  type SourceEvidencePresentation,
+  type SourceEvidenceResult,
 } from '@corelive/analysis';
 import { EdgeType } from '@corelive/domain';
 import { SqliteGraphRepository } from '@corelive/storage-sqlite';
+
+import { resolveUserPath } from './resolve-user-path.js';
 
 function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
   if (!raw) {
@@ -23,73 +28,25 @@ function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
   return values as EdgeType[];
 }
 
-function printHuman(report: AnalysisReport): void {
-  console.log(`Operation: ${report.operation}`);
-  console.log(`Snapshot: ${report.snapshotId}`);
-  console.log(
-    `Symbol: ${report.observed.node.name} (${report.observed.node.id}) ${report.observed.node.filePath}`,
-  );
-  console.log(`Type: ${report.observed.node.type}`);
-  console.log(
-    `Rationale: ${report.observed.rationale === null ? '(none)' : report.observed.rationale}`,
-  );
-
-  if (report.derived.explain) {
-    console.log('Outgoing (by type):');
-    for (const [type, reaches] of Object.entries(
-      report.derived.explain.outgoingByType,
-    )) {
-      console.log(`  ${type}: ${reaches.length}`);
-      for (const r of reaches) {
-        console.log(`    - ${r.name} depth=${r.depth}`);
-      }
-    }
-    console.log(`Callers (CALLS): ${report.derived.explain.callers.length}`);
-    for (const r of report.derived.explain.callers) {
-      console.log(`  - ${r.name} depth=${r.depth}`);
-    }
+function toPresentationEvidence(
+  sourceEvidence: SourceEvidenceResult | null | undefined,
+  requested: boolean,
+): SourceEvidencePresentation {
+  if (!requested) {
+    return { status: 'not_requested' };
   }
-
-  if (report.derived.impact) {
-    const { structuralConsumers, moduleBindings, references, truncated } =
-      report.derived.impact;
-    console.log(`Structural consumers (CALLS): ${structuralConsumers.length}`);
-    for (const r of structuralConsumers) {
-      console.log(`  - ${r.name} depth=${r.depth}`);
-    }
-    console.log(`Module bindings (IMPORTS): ${moduleBindings.length}`);
-    for (const r of moduleBindings) {
-      console.log(`  - ${r.name} depth=${r.depth}`);
-    }
-    console.log(`References: ${references.length}`);
-    for (const r of references) {
-      console.log(`  - ${r.name} depth=${r.depth}`);
-    }
-    console.log(`Truncated: ${truncated}`);
+  if (!sourceEvidence) {
+    return { status: 'unavailable', reason: 'No source evidence returned.' };
   }
-
-  if (report.inferred) {
-    console.log('Inferred (hypotheses):');
-    for (const [key, value] of Object.entries(report.inferred)) {
-      if (key === 'consequences' && Array.isArray(value)) {
-        console.log(`  consequences: ${value.length}`);
-        for (const item of value) {
-          console.log(`    - ${item.text}`);
-        }
-      } else if (value && typeof value === 'object' && 'text' in value) {
-        console.log(`  ${key}: ${value.text}`);
-      } else {
-        console.log(`  ${key}: (null)`);
-      }
-    }
-  } else {
-    console.log('Inferred: (none — deterministic mode or model unavailable)');
-  }
-
-  console.log('Limitations:');
-  for (const limitation of report.limitations) {
-    console.log(`  - [${limitation.code}] ${limitation.message}`);
-  }
+  return {
+    status: sourceEvidence.status,
+    filePath: sourceEvidence.filePath,
+    startLine: sourceEvidence.startLine,
+    endLine: sourceEvidence.endLine,
+    snapshotId: sourceEvidence.snapshotId,
+    reason: sourceEvidence.reason,
+    truncated: sourceEvidence.truncated,
+  };
 }
 
 export type AnalysisCliOpts = {
@@ -97,6 +54,8 @@ export type AnalysisCliOpts = {
   depth?: string;
   type?: string;
   json?: boolean;
+  debug?: boolean;
+  repo?: string;
   /**
    * Commander maps `--no-model` onto `model` (default true).
    * When false, skip the language model.
@@ -125,6 +84,7 @@ export async function runAnalysisCli(
   }
 
   const noModel = opts.model === false;
+  const repositoryRoot = opts.repo ? resolveUserPath(opts.repo) : undefined;
   const repo = new SqliteGraphRepository(dbPath);
   try {
     const model = noModel ? null : new OllamaAdapter();
@@ -141,6 +101,7 @@ export async function runAnalysisCli(
         graphRepository: repo,
         model,
         logger: consoleAnalysisLogger,
+        repositoryRoot,
       },
     );
 
@@ -160,7 +121,11 @@ export async function runAnalysisCli(
           const loc = c.location.filePath;
           const line =
             c.location.startLine != null ? `:${c.location.startLine}` : '';
-          console.error(`  - ${c.name} (${c.id}) ${loc}${line}`);
+          if (opts.debug) {
+            console.error(`  - ${c.name} (${c.id}) ${loc}${line}`);
+          } else {
+            console.error(`  - ${c.name} ${loc}${line}`);
+          }
         }
       } else if (error.code === 'INVALID_REQUEST') {
         console.error(`INVALID_REQUEST: ${error.message}`);
@@ -173,7 +138,14 @@ export async function runAnalysisCli(
     if (opts.json) {
       console.log(JSON.stringify(result.value, null, 2));
     } else {
-      printHuman(result.value);
+      const text = presentReport(result.value as AnalysisReport, {
+        debug: opts.debug === true,
+        sourceEvidence: toPresentationEvidence(
+          result.sourceEvidence,
+          Boolean(repositoryRoot),
+        ),
+      });
+      console.log(text);
     }
     return 0;
   } finally {

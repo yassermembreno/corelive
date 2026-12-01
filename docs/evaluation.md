@@ -8,7 +8,7 @@ Phase 2 keeps two independent suites. Metrics are never mixed.
 pnpm --filter @corelive/analysis eval
 ```
 
-- Dataset: [`eval/dataset.json`](../eval/dataset.json) (13 cases)
+- Dataset: [`eval/dataset.json`](../eval/dataset.json) (14 cases; includes human presenter fidelity)
 - Report: [`eval/reports/deterministic.json`](../eval/reports/deterministic.json)
 - Uses in-memory fixture graphs (stable names/paths; no machine-absolute NodeIds)
 - Covers explain, direct CALLS, transitive impact, IMPORTS vs CALLS, evidence validity, inconsistent evidence paths, ambiguity, missing symbols, null rationale, truncation, CONTAINS exclusion, absent test evidence, and motivation nulling

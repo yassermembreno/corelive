@@ -66,9 +66,14 @@ corelive setup
 corelive doctor
 corelive index ./mi-repo
 corelive query who-calls reserve
+corelive explain .reserve() --no-model
+corelive analyze impact .reserve() --depth 3 --no-model
 corelive explain .reserve() --no-model --json
-corelive analyze impact .reserve() --no-model --json
 ```
+
+Human-readable Spanish output is the default. Use `--json` for the structured `AnalysisReport`. Pass `--repo <path>` to attach a verified source excerpt (fingerprint must match the snapshot). Use `--debug` for Graphify ids and technical limitation details.
+
+See [`docs/analysis/human-readable-report.md`](docs/analysis/human-readable-report.md).
 
 Snapshots are stored under `~/.corelive/corelive.sqlite` (override with `CORELIVE_DATA_DIR`).
 
@@ -84,6 +89,7 @@ corelive query who-calls reserve
 corelive query path create reserve
 corelive query evidence reserve
 corelive explain .reserve() --no-model
+corelive analyze impact .reserve() --depth 3 --no-model
 corelive analyze impact .reserve() --depth 3 --no-model --json
 ```
 
@@ -92,6 +98,7 @@ corelive analyze impact .reserve() --depth 3 --no-model --json
 ```bash
 ollama pull llama3.2
 export CORELIVE_MODEL=llama3.2
+corelive explain .reserve()
 corelive explain .reserve() --json
 ```
 

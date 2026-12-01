@@ -9,23 +9,28 @@ import {
   AnalysisOrchestrator,
   type AnalysisDependencies,
   type AnalysisFailure,
+  type AnalysisSuccess,
 } from './orchestrator/analysis-orchestrator.js';
 import type { LanguageModel } from './specialist/language-model.js';
+import type { SourceEvidenceResult } from './tools/source-evidence-tool.js';
 
 export type RunAnalysisDependencies = {
   graphRepository: AnalysisDependencies['graphRepository'];
   model?: LanguageModel | null;
   logger?: AnalysisLogger;
   limits?: AnalysisDependencies['limits'];
+  /** Explicit checkout root for source evidence; never inferred from identity. */
+  repositoryRoot?: string;
 };
+
+export type RunAnalysisResult =
+  | AnalysisSuccess
+  | { ok: false; error: AnalysisFailure };
 
 export async function runAnalysis(
   requestInput: unknown,
   dependencies: RunAnalysisDependencies,
-): Promise<
-  | { ok: true; value: AnalysisReport }
-  | { ok: false; error: AnalysisFailure }
-> {
+): Promise<RunAnalysisResult> {
   const parsed = AnalysisRequestSchema.safeParse(requestInput);
   if (!parsed.success) {
     return {
@@ -45,6 +50,7 @@ export async function runAnalysis(
       model: dependencies.model ?? null,
       logger,
       limits,
+      repositoryRoot: dependencies.repositoryRoot,
     },
     limits,
     logger,
@@ -52,3 +58,5 @@ export async function runAnalysis(
 
   return orchestrator.run(parsed.data);
 }
+
+export type { AnalysisReport, SourceEvidenceResult };

@@ -523,12 +523,17 @@ query
 program
   .command('explain')
   .description(
-    'Explain a component from a KnowledgeSnapshot (observed/derived; optional local model)',
+    'Explain a component from a KnowledgeSnapshot (human-readable by default; optional local model)',
   )
   .argument('<symbol>', 'Node id or exact Graphify name')
   .option('--snapshot <id>', 'Snapshot id (default: latest)')
   .option('--json', 'Emit the structured AnalysisReport JSON')
   .option('--no-model', 'Skip the language model (deterministic report only)')
+  .option(
+    '--repo <path>',
+    'Explicit repository root for verified source excerpts (must match snapshot fingerprint)',
+  )
+  .option('--debug', 'Include Graphify ids and technical limitation details')
   .action(async (symbol: string, opts: AnalysisCliOpts) => {
     process.exitCode = await runAnalysisCli(
       'explain',
@@ -553,6 +558,11 @@ analyze
   .option('--type <EdgeType>', 'Comma-separated EdgeType filter')
   .option('--json', 'Emit the structured AnalysisReport JSON')
   .option('--no-model', 'Skip the language model (deterministic report only)')
+  .option(
+    '--repo <path>',
+    'Explicit repository root for verified source excerpts (must match snapshot fingerprint)',
+  )
+  .option('--debug', 'Include Graphify ids and technical limitation details')
   .action(async (symbol: string, opts: AnalysisCliOpts) => {
     process.exitCode = await runAnalysisCli(
       'impact',

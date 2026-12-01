@@ -8,6 +8,7 @@ import { EdgeType } from '@corelive/domain';
 import {
   AnalysisReportSchema,
   classifyEvidence,
+  presentReport,
   runAnalysis,
   silentAnalysisLogger,
   validateInferred,
@@ -39,6 +40,7 @@ type CaseExpect = {
   relatedTestsAbsent?: boolean;
   evidenceAvailability?: string;
   motivationNulledWhenNoRationale?: boolean;
+  presenterFidelity?: boolean;
 };
 
 type EvalCase = {
@@ -263,6 +265,33 @@ async function runAnalysisCase(
       if (!codes.has(code)) {
         failures.push(`missing limitation ${code}`);
       }
+    }
+  }
+  if (exp.presenterFidelity) {
+    const text = presentReport(report, {
+      sourceEvidence: { status: 'not_requested' },
+    });
+    if (!/importación/i.test(text)) {
+      failures.push('presenter should describe IMPORTS as importación');
+    }
+    const importLines = text
+      .split('\n')
+      .filter((line) => /importación/i.test(line));
+    if (importLines.some((line) => /llamada/i.test(line))) {
+      failures.push('IMPORTS must not be described as llamada');
+    }
+    if (/fallo de (producción|ejecución)/i.test(text) === false) {
+      // PATH_NOT_FAILURE should surface as "No se ha demostrado un fallo de ejecución."
+      failures.push('expected path-not-failure limitation phrasing');
+    }
+    if (/will break production|confirmed failure/i.test(text)) {
+      failures.push('presenter must not assert production failure');
+    }
+    if (/\bCALLS\b|\bIMPORTS\b|\bREFERENCES\b/.test(text)) {
+      failures.push('presenter should translate edge types (no raw enums)');
+    }
+    if (!text.includes(report.observed.node.name)) {
+      failures.push('presenter missing observed component name');
     }
   }
 
