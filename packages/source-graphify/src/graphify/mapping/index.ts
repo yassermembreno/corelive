@@ -19,3 +19,8 @@ export {
   toGraphifyNodeId,
   type RelativizeSourceFileOptions,
 } from './node-mapper.js';
+export {
+  partitionResolvedEdges,
+  type PartitionResolvedEdgesResult,
+  type UnresolvedEdgeStats,
+} from './unresolved-edges.js';

@@ -1,5 +1,5 @@
 import { realpathSync } from 'node:fs';
-import { rm } from 'node:fs/promises';
+import { copyFile, mkdir, rm } from 'node:fs/promises';
 import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
@@ -8,8 +8,10 @@ import {
   CANONICAL_SCHEMA_VERSION,
   GRAPHIFYY_PIN,
 } from './boundary/pin.js';
+import { resolveGraphifyGraphJsonPath } from './boundary/output-path.js';
 import { GraphifyReader } from './graphify-reader.js';
 import { mapGraphifyGraphToSnapshot } from './mapping/graph-mapper.js';
+import { partitionResolvedEdges } from './mapping/unresolved-edges.js';
 import {
   DefaultGraphifyRunner,
   type GraphifyRunner,
@@ -61,6 +63,23 @@ async function createGraphifyOutputDirectory(
   }
 }
 
+async function preserveGraphJsonOnFailure(
+  graphJsonPath: string | undefined,
+  keepDir: string | undefined,
+): Promise<string | undefined> {
+  if (!keepDir || !graphJsonPath) {
+    return undefined;
+  }
+  try {
+    await mkdir(keepDir, { recursive: true });
+    const dest = join(keepDir, 'graph.json');
+    await copyFile(graphJsonPath, dest);
+    return dest;
+  } catch {
+    return undefined;
+  }
+}
+
 export class GraphifySourceIndexer implements SourceIndexer {
   constructor(
     private readonly runner: GraphifyRunner = new DefaultGraphifyRunner(),
@@ -77,6 +96,9 @@ export class GraphifySourceIndexer implements SourceIndexer {
       await createGraphifyOutputDirectory(repositoryRoot);
 
     let extractionDurationMs = 0;
+    let graphJsonPath: string | undefined = resolveGraphifyGraphJsonPath(
+      outputDirectory,
+    );
 
     try {
       const execution = await this.runner.execute({
@@ -94,6 +116,7 @@ export class GraphifySourceIndexer implements SourceIndexer {
       }
 
       extractionDurationMs = execution.value.durationMs;
+      graphJsonPath = execution.value.graphJsonPath;
 
       const identityAfter = await computeSourceIdentity(repositoryRoot);
       if (identityChanged(identityBefore, identityAfter)) {
@@ -112,8 +135,29 @@ export class GraphifySourceIndexer implements SourceIndexer {
         // Graphify `source_file` relatives are vs `--out`, not nested graphify-out/.
         graphifyOutputDir: outputDirectory,
       });
+    } catch (error) {
+      const kept = await preserveGraphJsonOnFailure(
+        graphJsonPath,
+        request.keepExtractOnFailureDir,
+      );
+      if (kept && error instanceof IndexError) {
+        throw new IndexError(
+          error.failure,
+          error.stage,
+          `${error.message} (extract kept at ${kept})`,
+          { cause: error },
+        );
+      }
+      if (kept && error instanceof Error) {
+        throw new Error(`${error.message} (extract kept at ${kept})`, {
+          cause: error,
+        });
+      }
+      throw error;
     } finally {
-      await rm(outputDirectory, { recursive: true, force: true }).catch(() => {});
+      await rm(outputDirectory, { recursive: true, force: true }).catch(
+        () => {},
+      );
     }
   }
 
@@ -181,6 +225,9 @@ export class GraphifySourceIndexer implements SourceIndexer {
       );
     }
 
+    const partitioned = partitionResolvedEdges(snapshot);
+    snapshot = partitioned.snapshot;
+
     try {
       this.snapshotValidator.validate(snapshot);
     } catch (error) {
@@ -198,7 +245,7 @@ export class GraphifySourceIndexer implements SourceIndexer {
     return {
       snapshot,
       identity: input.identity,
-      warnings: [],
+      warnings: partitioned.warnings,
       extraction: {
         extractor: 'graphify',
         extractorVersion: GRAPHIFYY_PIN,

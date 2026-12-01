@@ -4,6 +4,11 @@ import type { IndexWarning } from './index-outcome.js';
 
 export interface IndexSourceRequest {
   sourcePath: string;
+  /**
+   * When set, on index failure copy Graphify `graph.json` (if present) into
+   * this directory before temp cleanup. Success path still deletes the temp dir.
+   */
+  keepExtractOnFailureDir?: string;
 }
 
 export interface ExtractionDescriptor {

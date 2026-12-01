@@ -1,0 +1,55 @@
+{
+  "nodes": [
+    {
+      "id": "ext_examples_auth_index_js",
+      "label": "examples/auth/index.js",
+      "file_type": "code",
+      "source_file": "examples/auth/index.js",
+      "source_location": "L1",
+      "_origin": "ast"
+    },
+    {
+      "id": "ext_index_js",
+      "label": "index.js",
+      "file_type": "code",
+      "source_file": "index.js",
+      "source_location": "L1",
+      "_origin": "ast"
+    }
+  ],
+  "edges": [
+    {
+      "source": "ext_examples_auth_index_js",
+      "target": "ext_index_js",
+      "relation": "imports_from",
+      "context": "import",
+      "confidence": "EXTRACTED",
+      "source_file": "examples/auth/index.js",
+      "source_location": "L3",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "ext_examples_auth_index_js",
+      "target": "ref_node_path",
+      "relation": "imports_from",
+      "context": "import",
+      "confidence": "EXTRACTED",
+      "source_file": "examples/auth/index.js",
+      "source_location": "L1",
+      "weight": 1.0,
+      "_origin": "ast"
+    },
+    {
+      "source": "ext_index_js",
+      "target": "ref_vitest",
+      "relation": "imports_from",
+      "context": "import",
+      "confidence": "EXTRACTED",
+      "source_file": "index.js",
+      "source_location": "L2",
+      "weight": 1.0,
+      "_origin": "ast"
+    }
+  ]
+}

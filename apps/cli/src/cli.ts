@@ -128,7 +128,10 @@ async function setup(): Promise<number> {
   return 0;
 }
 
-async function indexRepository(sourcePath: string): Promise<number> {
+async function indexRepository(
+  sourcePath: string,
+  options: { keepExtractOnFailure?: string } = {},
+): Promise<number> {
   const abs = resolveUserPath(sourcePath);
   const dataDir = resolveDataDir();
   mkdirSync(dataDir, { recursive: true });
@@ -138,11 +141,23 @@ async function indexRepository(sourcePath: string): Promise<number> {
   const indexer = new GraphifySourceIndexer();
   const indexRepository = new IndexRepository(indexer, repo);
 
+  const keepExtractOnFailureDir = options.keepExtractOnFailure
+    ? resolveUserPath(options.keepExtractOnFailure)
+    : undefined;
+
   try {
     console.log(`Indexing ${abs}`);
     console.log(`Database: ${dbPath}`);
+    if (keepExtractOnFailureDir) {
+      console.log(
+        `On failure, Graphify graph.json will be copied to: ${keepExtractOnFailureDir}`,
+      );
+    }
 
-    const outcome = await indexRepository.index({ sourcePath: abs });
+    const outcome = await indexRepository.index({
+      sourcePath: abs,
+      keepExtractOnFailureDir,
+    });
 
     if (outcome.status === 'INDEXED') {
       console.log(`Status: INDEXED`);
@@ -151,6 +166,18 @@ async function indexRepository(sourcePath: string): Promise<number> {
         console.log(`Warnings: ${outcome.warnings.length}`);
         for (const warning of outcome.warnings) {
           console.log(`  - [${warning.code}] ${warning.message}`);
+          if (
+            warning.details &&
+            warning.message.startsWith('Dropped') &&
+            typeof warning.details.droppedCount === 'number'
+          ) {
+            const byRel = warning.details.bySourceRelation;
+            if (byRel && typeof byRel === 'object') {
+              console.log(
+                `    by relation: ${JSON.stringify(byRel)}`,
+              );
+            }
+          }
         }
       }
       return 0;
@@ -426,9 +453,18 @@ program
   .command('index')
   .description('Index a repository with Graphify and persist a KnowledgeSnapshot')
   .argument('<repository>', 'Path to the repository')
-  .action(async (repository: string) => {
-    process.exitCode = await indexRepository(repository);
-  });
+  .option(
+    '--keep-extract-on-failure <dir>',
+    'On index failure, copy Graphify graph.json into <dir> before temp cleanup',
+  )
+  .action(
+    async (
+      repository: string,
+      opts: { keepExtractOnFailure?: string },
+    ) => {
+      process.exitCode = await indexRepository(repository, opts);
+    },
+  );
 
 const query = program
   .command('query')

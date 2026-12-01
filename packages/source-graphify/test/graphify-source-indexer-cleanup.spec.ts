@@ -1,4 +1,4 @@
-import { access, mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { access, mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve, dirname } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -11,6 +11,7 @@ import {
   GraphifySourceIndexer,
   resolveGraphifyOutputBase,
 } from '../src/graphify/graphify-source-indexer.js';
+import { resolveGraphifyGraphJsonPath } from '../src/graphify/boundary/output-path.js';
 import type { GraphifyRunner } from '../src/graphify/runner/graphify-runner.js';
 
 const capturedGraph = resolve(
@@ -120,5 +121,74 @@ describe('GraphifySourceIndexer temp cleanup', () => {
       /CANCELLED/,
     );
     await expectMissing(outputDirectory);
+  });
+
+  it('copies graph.json to keepExtractOnFailureDir on validation failure, still cleans temp', async () => {
+    const repoDir = await makeMiniRepo();
+    const keepDir = await mkdtemp(join(tmpdir(), 'corelive-keep-'));
+    let outputDirectory = '';
+
+    const runner: GraphifyRunner = {
+      execute: async (request) => {
+        outputDirectory = request.outputDirectory;
+        const graphPath = resolveGraphifyGraphJsonPath(request.outputDirectory);
+        await mkdir(dirname(graphPath), { recursive: true });
+        // Invalid edge endpoint → would fail canonical without partition; use
+        // schema-invalid payload so mapping/validation fails after extract.
+        await writeFile(
+          graphPath,
+          JSON.stringify({ nodes: [{ id: 'a' }], edges: [] }),
+        );
+        return ok({
+          toolVersion: '0.9.16',
+          outputDirectory: request.outputDirectory,
+          durationMs: 1,
+          exitCode: 0,
+          graphJsonPath: graphPath,
+        });
+      },
+    };
+
+    const indexer = new GraphifySourceIndexer(runner);
+    await expect(
+      indexer.index({
+        sourcePath: repoDir,
+        keepExtractOnFailureDir: keepDir,
+      }),
+    ).rejects.toThrow(/extract kept at/);
+
+    const kept = join(keepDir, 'graph.json');
+    const body = await readFile(kept, 'utf8');
+    expect(JSON.parse(body)).toMatchObject({ nodes: [{ id: 'a' }] });
+    await expectMissing(outputDirectory);
+  });
+
+  it('does not retain extract on success even with keepExtractOnFailureDir', async () => {
+    const repoDir = await makeMiniRepo();
+    const keepDir = await mkdtemp(join(tmpdir(), 'corelive-keep-ok-'));
+    let outputDirectory = '';
+
+    const runner: GraphifyRunner = {
+      execute: (request) => {
+        outputDirectory = request.outputDirectory;
+        return Promise.resolve(
+          ok({
+            toolVersion: '0.9.16',
+            outputDirectory: request.outputDirectory,
+            durationMs: 1,
+            exitCode: 0,
+            graphJsonPath: capturedGraph,
+          }),
+        );
+      },
+    };
+
+    const indexer = new GraphifySourceIndexer(runner);
+    await indexer.index({
+      sourcePath: repoDir,
+      keepExtractOnFailureDir: keepDir,
+    });
+    await expectMissing(outputDirectory);
+    await expect(access(join(keepDir, 'graph.json'))).rejects.toThrow();
   });
 });
