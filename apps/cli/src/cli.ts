@@ -27,18 +27,18 @@ import {
   type QueryCliOpts,
 } from './query-cli.js';
 
-function resolveDataDir(): string {
+export function resolveDataDir(): string {
   return (
     process.env.CORELIVE_DATA_DIR?.trim() ||
     join(homedir(), '.corelive')
   );
 }
 
-function resolveDbPath(): string {
+export function resolveDbPath(): string {
   return join(resolveDataDir(), 'corelive.sqlite');
 }
 
-async function runCommand(
+export async function runCommand(
   command: string,
   args: string[],
 ): Promise<{ code: number; stdout: string; stderr: string }> {
@@ -62,7 +62,7 @@ async function runCommand(
   });
 }
 
-async function which(bin: string): Promise<string | null> {
+export async function which(bin: string): Promise<string | null> {
   const result = await runCommand(process.platform === 'win32' ? 'where' : 'which', [
     bin,
   ]).catch(() => null);
@@ -72,7 +72,7 @@ async function which(bin: string): Promise<string | null> {
   return result.stdout.trim().split('\n')[0] ?? null;
 }
 
-async function doctor(): Promise<number> {
+export async function doctor(): Promise<number> {
   const uvPath = await which('uv');
   const graphifyPath = await which(process.env.GRAPHIFY_BIN?.trim() || 'graphify');
 
@@ -106,7 +106,7 @@ async function doctor(): Promise<number> {
   return 0;
 }
 
-async function setup(): Promise<number> {
+export async function setup(): Promise<number> {
   const uvPath = await which('uv');
   if (!uvPath) {
     console.error('uv not found. Install uv first: https://docs.astral.sh/uv/');
@@ -133,7 +133,7 @@ async function setup(): Promise<number> {
   return 0;
 }
 
-async function indexRepository(
+export async function indexRepository(
   sourcePath: string,
   options: { keepExtractOnFailure?: string } = {},
 ): Promise<number> {
@@ -364,4 +364,14 @@ analyze
     );
   });
 
-await program.parseAsync(argvForCommander(process.argv));
+export async function runCli(argv: string[] = process.argv): Promise<void> {
+  await program.parseAsync(argvForCommander(argv));
+}
+
+const cliEntryArg = process.argv[1] ?? '';
+const isCliEntrypoint =
+  cliEntryArg.endsWith('cli.ts') || cliEntryArg.endsWith('cli.js');
+
+if (isCliEntrypoint) {
+  await runCli();
+}

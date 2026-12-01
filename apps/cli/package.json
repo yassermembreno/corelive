@@ -11,6 +11,7 @@
     "dev": "tsx src/cli.ts",
     "start": "tsx src/cli.ts",
     "test": "vitest run",
+    "test:coverage": "vitest run --coverage test/argv-for-commander.spec.ts test/resolve-user-path.spec.ts test/cli.spec.ts test/query-cli.spec.ts test/run-analysis-cli.spec.ts",
     "test:e2e": "vitest run test/phase0-e2e.spec.ts test/phase1-query-e2e.spec.ts test/phase1-real-e2e.spec.ts test/dx-cli.spec.ts test/phase2-analysis-cli.spec.ts test/external-index-e2e.spec.ts --fileParallelism=false"
   },
   "dependencies": {
@@ -24,7 +25,8 @@
   },
   "devDependencies": {
     "@types/node": "^22.20.1",
+    "@vitest/coverage-v8": "4.1.12",
     "typescript": "^5.9.3",
-    "vitest": "^4.1.10"
+    "vitest": "^4.1.12"
   }
 }

@@ -1,5 +1,7 @@
 import { describe, expect, it } from 'vitest';
 
+import { EdgeType } from '@corelive/domain';
+
 import { runAnalysis } from '../src/run-analysis.js';
 import { silentAnalysisLogger } from '../src/logging.js';
 import {
@@ -67,6 +69,37 @@ describe('runAnalysis', () => {
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe('SYMBOL_AMBIGUOUS');
+  });
+
+  it('marks neighborhood truncation on shallow explain walks', async () => {
+    const result = await runAnalysis(
+      { operation: 'explain', symbol: 'gamma', noModel: true, maxDepth: 1 },
+      { graphRepository: repo, model: null, logger: silentAnalysisLogger },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.value.limitations.some((l) => l.code === 'NEIGHBORHOOD_TRUNCATED'),
+    ).toBe(true);
+    expect(result.value.derived.explain?.truncated).toBe(true);
+  });
+
+  it('includes CONTAINS when explicitly requested on impact', async () => {
+    const result = await runAnalysis(
+      {
+        operation: 'impact',
+        symbol: 'gamma',
+        noModel: true,
+        maxDepth: 3,
+        edgeTypes: [EdgeType.CALLS, EdgeType.IMPORTS, EdgeType.REFERENCES, EdgeType.CONTAINS],
+      },
+      { graphRepository: repo, model: null, logger: silentAnalysisLogger },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(
+      result.value.limitations.some((l) => l.code === 'CONTAINS_INCLUDED'),
+    ).toBe(true);
   });
 
   it('rejects invalid requests', async () => {

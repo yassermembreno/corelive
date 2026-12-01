@@ -2,6 +2,30 @@
 
 Phase 2 keeps two independent suites. Metrics are never mixed.
 
+## Unit test coverage
+
+Instrumented with Vitest `@vitest/coverage-v8` over each package `src/**`.
+
+```bash
+pnpm --filter @corelive/analysis test:coverage
+pnpm test:coverage
+```
+
+Measures lines, functions, statements, and branches. **Threshold: ≥85%** on all four metrics for `@corelive/analysis`, `@corelive/core-engine`, `@corelive/graph`, `@corelive/source-graphify`, `@corelive/storage-sqlite`, and `@corelive/cli` (unit specs only).
+
+Does **not** measure: CLI e2e (spawned child processes), Ollama evals (`eval:model` / `eval:compare`), or prompt markdown under `prompts/`.
+
+### Recorded run (2026-12-01)
+
+| Package | Statements | Branches | Functions | Lines |
+| --- | --- | --- | --- | --- |
+| `@corelive/analysis` | 94.21% | 85.04% | 95.93% | 95.27% |
+| `@corelive/core-engine` | 96.29% | 86.41% | 100% | 96.29% |
+| `@corelive/graph` | 94.44% | 85.61% | 100% | 96.44% |
+| `@corelive/source-graphify` | 92.65% | 87.28% | 94.36% | 92.61% |
+| `@corelive/storage-sqlite` | 95.34% | 90.32% | 100% | 95.34% |
+| `@corelive/cli` | 97.81% | 90.74% | 97.72% | 97.76% |
+
 ## Deterministic
 
 ```bash

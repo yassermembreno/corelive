@@ -354,4 +354,146 @@ describe('queryNeighborhood', () => {
       }),
     ).toBeNull();
   });
+
+  it('ignores edges whose far-end node is missing from the snapshot', () => {
+    const ghost = snapshot(
+      [a],
+      [edge('e_ag', EdgeType.CALLS, a.id, 'ghost_target')],
+    );
+    const result = queryNeighborhood(ghost, a.id, {
+      direction: 'outgoing',
+      maxDepth: 2,
+    });
+    expect(result?.direct).toEqual([]);
+    expect(result?.transitive).toEqual([]);
+  });
+
+  it('uses default maxDepth and marks incoming truncation', () => {
+    const n0 = node('n0', 'N0');
+    const n1 = node('n1', 'N1');
+    const n2 = node('n2', 'N2');
+    const shallow = snapshot(
+      [n0, n1, n2],
+      [
+        edge('e01', EdgeType.CALLS, n0.id, n1.id),
+        edge('e12', EdgeType.CALLS, n1.id, n2.id),
+      ],
+    );
+    const result = queryNeighborhood(shallow, n2.id, {
+      direction: 'incoming',
+      maxDepth: 1,
+    });
+    expect(result?.truncated).toBe(true);
+    expect(result?.direct.map((r) => r.node.id)).toEqual(['n1']);
+  });
+
+  it('sorts transitive reaches by depth then node id', () => {
+    const hub = node('n_hub', 'Hub');
+    const left = node('n_a', 'A');
+    const right = node('n_b', 'B');
+    const leafA = node('n_aa', 'AA');
+    const leafB = node('n_ba', 'BA');
+    const graph = snapshot(
+      [hub, left, right, leafA, leafB],
+      [
+        edge('e_hl', EdgeType.CALLS, hub.id, left.id),
+        edge('e_hr', EdgeType.CALLS, hub.id, right.id),
+        edge('e_la', EdgeType.CALLS, left.id, leafA.id),
+        edge('e_rb', EdgeType.CALLS, right.id, leafB.id),
+      ],
+    );
+    const result = queryNeighborhood(graph, hub.id, {
+      direction: 'outgoing',
+      maxDepth: 3,
+    });
+    expect(result?.direct.map((r) => r.node.id).sort()).toEqual(['n_a', 'n_b']);
+    expect(result?.transitive.map((r) => r.node.id)).toEqual([
+      'n_aa',
+      'n_ba',
+    ]);
+  });
+});
+
+describe('queryPath missing endpoints', () => {
+  it('returns NO_PATH when an endpoint is absent', () => {
+    const only = snapshot([node('n_only', 'Only')], []);
+    expect(queryPath(only, 'n_only', 'missing')).toEqual({
+      status: 'no_path',
+      reason: 'NO_PATH',
+    });
+    expect(queryPath(only, 'missing', 'n_only')).toEqual({
+      status: 'no_path',
+      reason: 'NO_PATH',
+    });
+  });
+});
+
+describe('queryEvidence missing node', () => {
+  it('returns null for unknown node ids', () => {
+    expect(queryEvidence(mini, 'missing')).toBeNull();
+  });
+});
+
+describe('sorting and neighbor ordering', () => {
+  it('orders dependents by source node id then edge id', () => {
+    const target = node('n_target', 'Target');
+    const callerB = node('n_b', 'B');
+    const callerA = node('n_a', 'A');
+    const graph = snapshot(
+      [target, callerB, callerA],
+      [
+        edge('e_call_z', EdgeType.CALLS, callerB.id, target.id),
+        edge('e_call_a', EdgeType.CALLS, callerA.id, target.id),
+        edge('e_call_a_dup', EdgeType.CALLS, callerA.id, target.id),
+      ],
+    );
+    expect(queryDependents(graph, target.id).map((h) => h.edge.id)).toEqual([
+      'e_call_a',
+      'e_call_a_dup',
+      'e_call_z',
+    ]);
+  });
+
+  it('skips already visited nodes while expanding neighborhoods', () => {
+    const a = node('n_a', 'A');
+    const b = node('n_b', 'B');
+    const cyclic = snapshot(
+      [a, b],
+      [
+        edge('e_ab', EdgeType.CALLS, a.id, b.id),
+        edge('e_ba', EdgeType.CALLS, b.id, a.id),
+      ],
+    );
+    const result = queryNeighborhood(cyclic, a.id, {
+      direction: 'outgoing',
+      maxDepth: 5,
+    });
+    expect(result?.direct.map((r) => r.node.id)).toEqual(['n_b']);
+    expect(result?.transitive).toEqual([]);
+  });
+
+  it('returns NO_PATH when depth is exhausted without frontier growth', () => {
+    const n0 = node('n0', 'N0');
+    const n1 = node('n1', 'N1');
+    const n2 = node('n2', 'N2');
+    const chain = snapshot(
+      [n0, n1, n2],
+      [edge('e01', EdgeType.CALLS, n0.id, n1.id)],
+    );
+    expect(queryPath(chain, n0.id, n2.id, { maxDepth: 1 })).toEqual({
+      status: 'no_path',
+      reason: 'NO_PATH',
+    });
+  });
+});
+
+describe('queryDependents with dangling edge', () => {
+  it('skips incoming edges whose source node is not in the snapshot', () => {
+    const target = node('n_target', 'Target');
+    const dangling = snapshot(
+      [target],
+      [edge('e_dangle', EdgeType.CALLS, 'ghost', target.id)],
+    );
+    expect(queryDependents(dangling, target.id)).toEqual([]);
+  });
 });

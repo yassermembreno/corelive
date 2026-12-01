@@ -6,6 +6,7 @@ import { spawn } from 'node:child_process';
 
 import { describe, expect, it } from 'vitest';
 
+import { IndexError } from '../src/errors/index-error.js';
 import { computeSourceIdentity } from '../src/source-identity/compute-source-identity.js';
 import { normalizeRepositoryUri } from '../src/source-identity/normalize-repository-uri.js';
 
@@ -31,6 +32,23 @@ async function git(cwd: string, args: string[]): Promise<void> {
 }
 
 describe('computeSourceIdentity', () => {
+  it('throws IndexError when the source path does not exist', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'corelive-identity-'));
+    const catalogPath = join(root, 'catalog.json');
+
+    try {
+      await expect(
+        computeSourceIdentity(join(root, 'missing'), { catalogPath }),
+      ).rejects.toMatchObject({
+        name: 'IndexError',
+        failure: 'SOURCE_NOT_FOUND',
+        stage: 'identity',
+      } satisfies Partial<IndexError>);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('derives stable sourceId from origin remote on a git repo', async () => {
     const root = await mkdtemp(join(tmpdir(), 'corelive-identity-'));
     const catalogPath = join(root, 'catalog.json');

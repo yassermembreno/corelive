@@ -12,7 +12,7 @@ import { SqliteGraphRepository } from '@corelive/storage-sqlite';
 
 import { resolveUserPath } from './resolve-user-path.js';
 
-function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
+export function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
   if (!raw) {
     return undefined;
   }
@@ -28,7 +28,7 @@ function parseEdgeTypes(raw: string | undefined): EdgeType[] | undefined {
   return values as EdgeType[];
 }
 
-function toPresentationEvidence(
+export function toPresentationEvidence(
   sourceEvidence: SourceEvidenceResult | null | undefined,
   requested: boolean,
 ): SourceEvidencePresentation {

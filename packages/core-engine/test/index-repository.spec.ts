@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 
 import { GraphSource } from '@corelive/domain';
 
+import { IndexError } from '../src/errors/index-error.js';
 import { UniqueViolationError } from '../src/errors/unique-violation-error.js';
 import { IndexRepository } from '../src/index-repository.js';
 import type { GraphRepository } from '../src/ports/graph-repository.js';
@@ -98,6 +99,131 @@ describe('IndexRepository', () => {
       status: 'INDEXED',
       snapshotId: 'snap_new',
       warnings: [{ code: 'TEST', message: 'warn' }],
+    });
+  });
+
+  it('returns FAILED on non-unique persistence errors', async () => {
+    const snapshot = makeSnapshot('snap_fail');
+    const sourceIndexer: SourceIndexer = {
+      index: async () => ({
+        snapshot,
+        identity: snapshot.identity,
+        warnings: [],
+        extraction: {
+          extractor: 'graphify',
+          extractorVersion: '1',
+          canonicalSchemaVersion: '1',
+          durationMs: 1,
+        },
+      }),
+    };
+    const graphRepository: GraphRepository = {
+      save: async () => {
+        throw new Error('disk full');
+      },
+      findByUniquenessKey: async () => null,
+      getById: async () => null,
+      getLatest: async () => null,
+    };
+
+    const outcome = await new IndexRepository(
+      sourceIndexer,
+      graphRepository,
+    ).index({ sourcePath: '/tmp/example' });
+
+    expect(outcome).toEqual({
+      status: 'FAILED',
+      stage: 'persist',
+      failure: 'PERSISTENCE_FAILED',
+      message: 'disk full',
+    });
+  });
+
+  it('returns FAILED when UNIQUE violation has no matching snapshot', async () => {
+    const snapshot = makeSnapshot('snap_dup');
+    const sourceIndexer: SourceIndexer = {
+      index: async () => ({
+        snapshot,
+        identity: snapshot.identity,
+        warnings: [],
+        extraction: {
+          extractor: 'graphify',
+          extractorVersion: '1',
+          canonicalSchemaVersion: '1',
+          durationMs: 1,
+        },
+      }),
+    };
+    const graphRepository: GraphRepository = {
+      save: async () => {
+        throw new UniqueViolationError();
+      },
+      findByUniquenessKey: async () => null,
+      getById: async () => null,
+      getLatest: async () => null,
+    };
+
+    const outcome = await new IndexRepository(
+      sourceIndexer,
+      graphRepository,
+    ).index({ sourcePath: '/tmp/example' });
+
+    expect(outcome.status).toBe('FAILED');
+    if (outcome.status === 'FAILED') {
+      expect(outcome.stage).toBe('persist');
+      expect(outcome.failure).toBe('PERSISTENCE_FAILED');
+    }
+  });
+
+  it('maps IndexError from the source indexer', async () => {
+    const sourceIndexer: SourceIndexer = {
+      index: async () => {
+        throw new IndexError('SOURCE_NOT_FOUND', 'identity', 'missing source');
+      },
+    };
+    const graphRepository: GraphRepository = {
+      save: async () => undefined,
+      findByUniquenessKey: async () => null,
+      getById: async () => null,
+      getLatest: async () => null,
+    };
+
+    const outcome = await new IndexRepository(
+      sourceIndexer,
+      graphRepository,
+    ).index({ sourcePath: '/nope' });
+
+    expect(outcome).toEqual({
+      status: 'FAILED',
+      stage: 'identity',
+      failure: 'SOURCE_NOT_FOUND',
+      message: 'missing source',
+    });
+  });
+
+  it('maps unexpected extraction failures', async () => {
+    const sourceIndexer: SourceIndexer = {
+      index: async () => {
+        throw 'boom';
+      },
+    };
+    const graphRepository: GraphRepository = {
+      save: async () => undefined,
+      findByUniquenessKey: async () => null,
+      getById: async () => null,
+      getLatest: async () => null,
+    };
+
+    const outcome = await new IndexRepository(
+      sourceIndexer,
+      graphRepository,
+    ).index({ sourcePath: '/tmp' });
+
+    expect(outcome).toEqual({
+      status: 'FAILED',
+      stage: 'extract',
+      failure: 'EXTRACTION_FAILED',
+      message: 'boom',
     });
   });
 });

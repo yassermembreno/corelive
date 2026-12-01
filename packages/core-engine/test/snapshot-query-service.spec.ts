@@ -151,4 +151,61 @@ describe('SnapshotQueryService', () => {
       });
     }
   });
+
+  it('loads a snapshot by id', async () => {
+    const snap = fixtureSnapshot();
+    const service = new SnapshotQueryService({
+      ...repoWith(snap),
+      getById: async (id) => (id === 'snap_q1' ? snap : null),
+      getLatest: async () => null,
+    });
+    const result = await service.whoCalls('.reserve()', { snapshotId: 'snap_q1' });
+    expect(result.ok).toBe(true);
+  });
+
+  it('returns SNAPSHOT_NOT_FOUND for a missing id', async () => {
+    const service = new SnapshotQueryService(repoWith(fixtureSnapshot()));
+    const result = await service.whoCalls('.reserve()', {
+      snapshotId: 'snap_missing',
+    });
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'SNAPSHOT_NOT_FOUND', snapshotId: 'snap_missing' },
+    });
+  });
+
+  it('returns SYMBOL_NOT_FOUND for unknown symbols', async () => {
+    const service = new SnapshotQueryService(repoWith(fixtureSnapshot()));
+    const result = await service.whoCalls('NoSuchSymbol');
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'SYMBOL_NOT_FOUND', symbol: 'NoSuchSymbol' },
+    });
+  });
+
+  it('returns evidence for a resolved symbol', async () => {
+    const service = new SnapshotQueryService(repoWith(fixtureSnapshot()));
+    const result = await service.evidence('.reserve()');
+    expect(result.ok).toBe(true);
+    if (result.ok) {
+      expect(result.value.evidence.node.name).toBe('.reserve()');
+    }
+  });
+
+  it('queries dependents and dependencies', async () => {
+    const service = new SnapshotQueryService(repoWith(fixtureSnapshot()));
+    const dependents = await service.dependents('.reserve()');
+    const dependencies = await service.dependencies('.create()');
+    expect(dependents.ok).toBe(true);
+    expect(dependencies.ok).toBe(true);
+  });
+
+  it('propagates symbol resolution errors on path', async () => {
+    const service = new SnapshotQueryService(repoWith(fixtureSnapshot()));
+    const result = await service.path('Missing', '.reserve()');
+    expect(result).toEqual({
+      ok: false,
+      error: { code: 'SYMBOL_NOT_FOUND', symbol: 'Missing' },
+    });
+  });
 });

@@ -269,6 +269,29 @@ describe('SourceEvidenceTool', () => {
     }
   });
 
+  it('truncates by maxSourceChars even for a single line', async () => {
+    const longLine = 'x'.repeat(500);
+    const { root, fingerprint } = await writeGitRepo({
+      'src/long.ts': longLine + '\n',
+    });
+    try {
+      const snapshot = snapshotFor(fingerprint, 'src/long.ts', 1, 1);
+      const result = await tool.retrieve({
+        snapshot,
+        filePath: 'src/long.ts',
+        startLine: 1,
+        endLine: 1,
+        repositoryRoot: root,
+        limits: resolveLimits({ maxSourceLines: 10, maxSourceChars: 120 }),
+      });
+      expect(result.status).toBe('partial');
+      expect(result.truncated).toBe(true);
+      expect(result.content?.length).toBeLessThanOrEqual(120);
+    } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
   it('integrates with runAnalysis without mutating AnalysisReport schema', async () => {
     const source = `export function gamma(): boolean {\n  return true;\n}\n`;
     const { root, fingerprint } = await writeGitRepo({

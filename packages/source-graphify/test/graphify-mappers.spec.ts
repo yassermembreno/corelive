@@ -5,6 +5,10 @@ import { EdgeType, GraphSource, NodeType } from '@corelive/domain';
 import { describe, expect, it } from 'vitest';
 
 import { GraphifyReader } from '../src/graphify/graphify-reader.js';
+import {
+  GraphifyEdgeMapper,
+  mapGraphifyEdge,
+} from '../src/graphify/mapping/edge-mapper.js';
 import { mapGraphifyGraphToSnapshot } from '../src/graphify/mapping/graph-mapper.js';
 import { validateGraphifySchema } from '../src/graphify/validation/graphify-schema-validator.js';
 
@@ -45,5 +49,24 @@ describe('graphify mappers', () => {
     expect(callsEdge?.metadata).toMatchObject({ sourceRelation: 'calls' });
     expect(callsEdge?.source).toContain('graphify:');
     expect(callsEdge?.target).toContain('graphify:');
+  });
+
+  it('maps import relations and unknown relations', () => {
+    const imports = mapGraphifyEdge({
+      source: 'a',
+      target: 'b',
+      relation: 'imports_from',
+      confidence_score: 0.9,
+      _origin: 'ast',
+    });
+    expect(imports.type).toBe(EdgeType.IMPORTS);
+    expect(imports.metadata).toMatchObject({ confidence: 0.9 });
+
+    const related = new GraphifyEdgeMapper().map({
+      source: 'a',
+      target: 'b',
+      relation: 'unknown_relation',
+    });
+    expect(related.type).toBe(EdgeType.RELATED_TO);
   });
 });

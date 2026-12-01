@@ -91,4 +91,55 @@ describe('partitionResolvedEdges', () => {
     expect(closed.snapshot.edges).toEqual([]);
     expect(() => validator.validate(closed.snapshot)).not.toThrow();
   });
+
+  it('records missing sources and caps per-edge warnings at 50', () => {
+    const edges = Array.from({ length: 55 }, (_, index) => ({
+      id: `edge_${index}`,
+      type: EdgeType.IMPORTS,
+      source: `graphify:ref_node_${index}`,
+      target: 'graphify:present',
+      metadata: { producer: 'graphify', sourceRelation: 'imports_from' },
+      evidence: [],
+    }));
+    const open = {
+      id: 'snap_many',
+      createdAt: new Date(),
+      identity: fakeIdentity,
+      source: GraphSource.GRAPHIFY,
+      nodes: [
+        {
+          id: 'graphify:present',
+          type: NodeType.FILE,
+          name: 'present.ts',
+          location: { filePath: 'present.ts' },
+          evidence: [],
+          metadata: {},
+        },
+      ],
+      edges,
+    };
+
+    const closed = partitionResolvedEdges(open);
+    expect(closed.stats.droppedCount).toBe(55);
+    expect(closed.warnings.some((w) => w.message.includes('omitted from detail'))).toBe(
+      true,
+    );
+
+    const sourceOnly = partitionResolvedEdges({
+      ...open,
+      edges: [
+        {
+          id: 'edge_source',
+          type: EdgeType.RELATED_TO,
+          source: 'graphify:ref_only_source',
+          target: 'graphify:present',
+          metadata: {},
+          evidence: [],
+        },
+      ],
+    });
+    expect(sourceOnly.stats.missingEndpointSamples).toContain(
+      'graphify:ref_only_source',
+    );
+  });
 });

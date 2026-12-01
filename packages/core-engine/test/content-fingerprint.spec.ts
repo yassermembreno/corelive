@@ -29,6 +29,18 @@ async function git(cwd: string, args: string[]): Promise<void> {
 }
 
 describe('computeContentFingerprint', () => {
+  it('handles non-git directories with NO_HEAD', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'corelive-fp-'));
+
+    try {
+      await writeFile(join(root, 'standalone.ts'), 'export const x = 1;\n');
+      const fp = await computeContentFingerprint(root);
+      expect(fp).toMatch(/^[0-9a-f]{64}$/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
   it('changes when an untracked file content changes', async () => {
     const root = await mkdtemp(join(tmpdir(), 'corelive-fp-'));
 

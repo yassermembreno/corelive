@@ -64,6 +64,22 @@ describe('EvidenceTool', () => {
     expect(records[0]?.availability).toBe('missing');
   });
 
+  it('returns missing edge evidence and supports lookup helper', () => {
+    const edge: GraphEdge = {
+      id: 'edge-empty',
+      type: EdgeType.CALLS,
+      source: 'a',
+      target: 'b',
+      metadata: {},
+      evidence: [],
+    };
+    expect(tool.forEdge(edge)[0]?.availability).toBe('missing');
+    expect(tool.lookup({ kind: 'edge', edge })[0]?.availability).toBe('missing');
+    expect(tool.lookup({ kind: 'node', node: node() })[0]?.availability).toBe(
+      'missing',
+    );
+  });
+
   it('classifies edge evidence', () => {
     const edge: GraphEdge = {
       id: 'edge1',

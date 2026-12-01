@@ -5,6 +5,7 @@
   "main": "index.js",
   "scripts": {
     "test": "echo \"Error: no test specified\" && exit 1",
+    "test:coverage": "pnpm --filter @corelive/analysis --filter @corelive/core-engine --filter @corelive/graph --filter @corelive/source-graphify --filter @corelive/storage-sqlite --filter @corelive/cli run test:coverage",
     "dev": "turbo dev",
     "build": "turbo build",
     "lint": "eslint .",

@@ -110,6 +110,119 @@ describe('SqliteGraphRepository', () => {
     }
   });
 
+  it('findByUniquenessKey returns null when nothing matches', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
+    const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));
+
+    try {
+      await repo.save(sampleSnapshot('snap_lookup'), extraction);
+      const loaded = await repo.findByUniquenessKey({
+        sourceId: 'src_abc',
+        contentFingerprint: 'fp_missing',
+        extractor: 'graphify',
+        extractorVersion: '0.9.16',
+        canonicalSchemaVersion: '1',
+      });
+      expect(loaded).toBeNull();
+    } finally {
+      repo.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('getLatest returns null on an empty database', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
+    const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));
+
+    try {
+      expect(await repo.getLatest()).toBeNull();
+    } finally {
+      repo.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('rethrows non-unique failures from save', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
+    const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));
+
+    try {
+      await repo.save(sampleSnapshot('snap_closed'), extraction);
+      repo.close();
+      await expect(
+        repo.save(sampleSnapshot('snap_after_close'), extraction),
+      ).rejects.toThrow();
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('round-trips optional identity fields and defaults metadata', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
+    const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));
+
+    try {
+      const snapshot = {
+        ...sampleSnapshot('snap_optional'),
+        identity: {
+          sourceId: 'src_opt',
+          dirty: true,
+          contentFingerprint: 'fp_opt',
+          repositoryUri: 'https://example.com/repo',
+          commitSha: undefined,
+        },
+        nodes: [
+          {
+            id: 'graphify:file',
+            type: NodeType.FILE,
+            name: 'file.ts',
+            location: { filePath: 'file.ts', startLine: 1 },
+            evidence: undefined,
+            metadata: undefined,
+          },
+        ],
+        edges: [
+          {
+            id: 'edge_meta',
+            type: EdgeType.IMPORTS,
+            source: 'graphify:file',
+            target: 'graphify:file',
+            metadata: undefined,
+            evidence: undefined,
+          },
+        ],
+      };
+
+      await repo.save(snapshot, extraction);
+      const loaded = await repo.getById('snap_optional');
+      expect(loaded?.identity.repositoryUri).toBe('https://example.com/repo');
+      expect(loaded?.identity.commitSha).toBeUndefined();
+      expect(loaded?.identity.dirty).toBe(true);
+      expect(loaded?.nodes[0]?.metadata).toEqual({});
+      expect(loaded?.nodes[0]?.evidence).toEqual([]);
+    } finally {
+      repo.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  it('throws a generic Error when insert fails after a closed connection', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
+    const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));
+
+    try {
+      await repo.save(sampleSnapshot('snap_before_close'), extraction);
+      const db = (repo as unknown as { db: { exec: (sql: string) => void } }).db;
+      db.exec('BEGIN');
+      repo.close();
+      await expect(
+        repo.save(sampleSnapshot('snap_after_force'), extraction),
+      ).rejects.toBeInstanceOf(Error);
+    } finally {
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   it('getLatest is deterministic when created_at ties', async () => {
     const dir = await mkdtemp(join(tmpdir(), 'corelive-sqlite-'));
     const repo = new SqliteGraphRepository(join(dir, 'corelive.sqlite'));

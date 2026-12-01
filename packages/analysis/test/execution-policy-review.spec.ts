@@ -1,0 +1,242 @@
+import { describe, expect, it } from 'vitest';
+
+import { resolveLimits } from '../src/contracts/limits.js';
+import {
+  DeterministicPlanningStrategy,
+  taskIdempotencyKey,
+} from '../src/reasoning/execution-policy.js';
+import { createReasoningContext } from '../src/reasoning/shared-reasoning-context.js';
+import { buildSeedFromFixture } from './helpers/reasoning-fixture.js';
+
+describe('DeterministicPlanningStrategy review scheduling', () => {
+  it('schedules evidence review after specialist waves complete', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture('impact');
+    const context = createReasoningContext({
+      executionId: 'plan-review',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    const strategy = new DeterministicPlanningStrategy();
+
+    for (const taskId of ['dep-initial', 'code-initial', 'impact-initial']) {
+      context.getMutable().executionState.specialists.push({
+        specialistId: taskId.startsWith('dep')
+          ? 'dependency'
+          : taskId.startsWith('code')
+            ? 'code'
+            : 'impact',
+        taskId,
+        status: 'completed',
+        modelCalls: taskId === 'code-initial' ? 1 : 0,
+        estimatedTokens: taskId === 'code-initial' ? 5 : 0,
+        latencyMs: 1,
+      });
+    }
+
+    context.getMutable().reviewedContextVersion = 0;
+    context.getMutable().hypotheses.push({
+      findingId: 'needs-review',
+      finding: {
+        kind: 'hypothesis',
+        id: 'needs-review',
+        field: 'behavior',
+        text: 'Hipótesis nueva que requiere revisión tras especialistas.',
+        evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+        epistemicStatus: 'hypothesis',
+      },
+      status: 'Proposed',
+      specialistId: 'code',
+      contributionId: 'c-new',
+      history: [{ status: 'Proposed', atVersion: 2 }],
+      reviewRounds: 0,
+    });
+
+    const plan = strategy.plan({
+      operation: 'impact',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: [
+        'dependency',
+        'code',
+        'impact',
+        'evidence_review',
+      ],
+      limits: resolveLimits(),
+    });
+
+    expect(plan.tasks.some((t) => t.kind === 'review_evidence')).toBe(true);
+    expect(plan.reason).toBe('planned');
+  });
+
+  it('schedules revise tasks for findings awaiting revision', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-revise',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+
+    context.getMutable().hypotheses.push({
+      findingId: 'revise-me',
+      finding: {
+        kind: 'hypothesis',
+        id: 'revise-me',
+        field: 'behavior',
+        text: 'Hipótesis a corregir con detalle suficiente.',
+        evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+        epistemicStatus: 'hypothesis',
+      },
+      status: 'RevisionRequested',
+      specialistId: 'code',
+      contributionId: 'c1',
+      history: [{ status: 'RevisionRequested', atVersion: 1 }],
+      reviewRounds: 1,
+      reviewFeedback: 'añade condiciones',
+    });
+
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+
+    expect(
+      plan.tasks.some(
+        (t) => t.kind === 'revise_finding' && t.targetFindingId === 'revise-me',
+      ),
+    ).toBe(true);
+  });
+
+  it('skips revision tasks already recorded in completedTaskKeys', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-revise-skip',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+    context.getMutable().hypotheses.push({
+      findingId: 'revise-done',
+      finding: {
+        kind: 'hypothesis',
+        id: 'revise-done',
+        field: 'behavior',
+        text: 'Hipótesis ya corregida con detalle suficiente.',
+        evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+        epistemicStatus: 'hypothesis',
+      },
+      status: 'RevisionRequested',
+      specialistId: 'code',
+      contributionId: 'c2',
+      history: [{ status: 'RevisionRequested', atVersion: 1 }],
+      reviewRounds: 1,
+      reviewFeedback: 'ok',
+    });
+    context.getMutable().executionState.completedTaskKeys.push(
+      taskIdempotencyKey({
+        specialistId: 'code',
+        taskId: 'revise-revise-done',
+        basedOnVersion: context.contextVersion,
+        feedback: 'ok',
+      }),
+    );
+
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits({ maxReviewRounds: 3 }),
+    });
+    expect(plan.tasks.some((t) => t.targetFindingId === 'revise-done')).toBe(
+      false,
+    );
+  });
+
+  it('returns no_runnable_tasks when nothing remains to do', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-idle',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+    context.getMutable().reviewedContextVersion = 99;
+
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: true,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+    expect(plan.reason).toBe('no_runnable_tasks');
+  });
+
+  it('skips already completed task ids when replanning', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-filter',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+
+    const strategy = new DeterministicPlanningStrategy();
+    const first = strategy.plan({
+      operation: 'explain',
+      noModel: true,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+    expect(first.tasks.some((t) => t.taskId === 'dep-initial')).toBe(false);
+    expect(first.reason).not.toBe('planned');
+  });
+});
