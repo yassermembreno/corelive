@@ -144,13 +144,13 @@ describe('ReasoningSupervisor integration', () => {
             claims: [],
             responsibility: {
               kind: 'hypothesis',
-              text: 'Returns x when truthy else 0',
+              text: 'Normaliza la entrada x devolviendo x cuando es truthy y 0 en caso contrario.',
               evidenceRefs: ['ev_n_c'],
             },
             participation: null,
             behavior: {
               kind: 'hypothesis',
-              text: 'Branches on x',
+              text: 'Si x es truthy retorna x; en caso contrario retorna 0 según la rama else.',
               evidenceRefs: ['ev_n_c'],
             },
             motivation: null,

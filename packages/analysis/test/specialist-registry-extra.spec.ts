@@ -41,7 +41,10 @@ describe('SpecialistRegistry helpers', () => {
 
     expect(() => registry.register(dep)).toThrow(/already registered/);
 
-    const caps = registry.withCapabilities(['impact', 'missing']);
+    const caps = registry.withCapabilities([
+      'impact',
+      'missing' as 'impact',
+    ]);
     expect(caps.map((s) => s.id)).toEqual(['code']);
 
     const selected = registry.selectForTask(

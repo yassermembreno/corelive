@@ -150,6 +150,35 @@ function nodeName(node: ts.Node): string | undefined {
   return undefined;
 }
 
+/** Name from `exports.foo = function` / `obj.foo = function` / `foo = function`. */
+function assignedFunctionName(
+  node: ts.Node,
+  sf: ts.SourceFile,
+): string | undefined {
+  let current: ts.Node | undefined = node;
+  if (
+    (ts.isFunctionExpression(current) || ts.isArrowFunction(current)) &&
+    current.parent
+  ) {
+    current = current.parent;
+  }
+  if (
+    current &&
+    ts.isBinaryExpression(current) &&
+    current.operatorToken.kind === ts.SyntaxKind.EqualsToken
+  ) {
+    const left = current.left;
+    if (ts.isPropertyAccessExpression(left) && ts.isIdentifier(left.name)) {
+      return left.name.text;
+    }
+    if (ts.isIdentifier(left)) {
+      return left.text;
+    }
+    return textOf(sf, left).split('.').pop();
+  }
+  return undefined;
+}
+
 function enclosingDeclaration(node: ts.Node): ts.Node {
   if (
     ts.isVariableDeclaration(node) &&
@@ -258,19 +287,21 @@ function findBestDeclaration(
       const target = enclosingDeclaration(node);
       const startLine = lineOfPos(sf, target.getStart(sf, false));
       const endLine = lineOfPos(sf, target.getEnd());
+      // Keep the first pass tight (±1). A broad endLine window falsely matches
+      // excerpt-local line 1 when wantedStart is an absolute file line.
       if (
         startLine === wantedStart ||
         startLine === wantedStart - 1 ||
-        startLine === wantedStart + 1 ||
-        (input.endLine != null &&
-          startLine >= wantedStart - 1 &&
-          startLine <= (input.endLine ?? wantedStart) + 1)
+        startLine === wantedStart + 1
       ) {
         candidates.push({
           node: target,
           startLine,
           endLine,
-          name: nodeName(node) ?? nodeName(target),
+          name:
+            nodeName(node) ??
+            nodeName(target) ??
+            assignedFunctionName(target, sf),
         });
       }
     }
@@ -278,23 +309,77 @@ function findBestDeclaration(
   };
   visit(sf);
 
+  // When content is an already-sliced excerpt, AST line numbers are relative to
+  // the excerpt (line 1 = first excerpt line) while wantedStart is absolute.
+  // A first-pass ±1 hit can falsely bind a nested function (e.g. local L6 ≈
+  // absolute startLine 7). If the requested name was not found, remap.
+  const hasNamed =
+    wantedName != null && candidates.some((c) => c.name === wantedName);
+  if (candidates.length === 0 || (wantedName != null && !hasNamed)) {
+    const offsetHits: typeof candidates = [];
+    const visitOffset = (node: ts.Node) => {
+      if (isLikelyDeclaration(node, input.nodeType)) {
+        const target = enclosingDeclaration(node);
+        const localStart = lineOfPos(sf, target.getStart(sf, false));
+        const localEnd = lineOfPos(sf, target.getEnd());
+        const absStart = localStart + wantedStart - 1;
+        const absEnd = localEnd + wantedStart - 1;
+        if (
+          absStart === wantedStart ||
+          absStart === wantedStart - 1 ||
+          absStart === wantedStart + 1
+        ) {
+          const name =
+            nodeName(node) ??
+            nodeName(target) ??
+            assignedFunctionName(target, sf);
+          offsetHits.push({
+            node: target,
+            startLine: absStart,
+            endLine: absEnd,
+            name,
+          });
+        }
+      }
+      ts.forEachChild(node, visitOffset);
+    };
+    visitOffset(sf);
+    if (wantedName) {
+      const namedOffsets = offsetHits.filter((c) => c.name === wantedName);
+      candidates.length = 0;
+      candidates.push(...namedOffsets);
+    } else if (candidates.length === 0) {
+      candidates.push(...offsetHits);
+    }
+  }
+
   if (candidates.length === 0) return null;
 
-  let best = candidates[0]!;
+  // Prefer an exact name match when requested — never replace it with a longer
+  // anonymous nested function that happens to sit closer on the line axis.
   if (wantedName) {
-    const named = candidates.find((c) => c.name === wantedName);
-    if (named) best = named;
+    const named = candidates.filter((c) => c.name === wantedName);
+    if (named.length > 0) {
+      named.sort(
+        (a, b) =>
+          Math.abs(a.startLine - wantedStart) -
+            Math.abs(b.startLine - wantedStart) ||
+          b.endLine - b.startLine - (a.endLine - a.startLine),
+      );
+      return named[0]!.node;
+    }
   }
+
+  let best = candidates[0]!;
   const exact = candidates.find((c) => c.startLine === wantedStart);
-  if (exact && (!wantedName || exact.name === wantedName || !exact.name)) {
+  if (exact) {
     best = exact;
   }
   for (const c of candidates) {
-    const nameOk = !wantedName || c.name === wantedName || !c.name;
     const startOk =
       Math.abs(c.startLine - wantedStart) <=
       Math.abs(best.startLine - wantedStart);
-    if (nameOk && startOk && c.endLine - c.startLine > best.endLine - best.startLine) {
+    if (startOk && c.endLine - c.startLine > best.endLine - best.startLine) {
       best = c;
     }
   }

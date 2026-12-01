@@ -1,6 +1,9 @@
 /**
  * Lightweight lexical/semantic rubric helpers for published hypothesis text.
  * Allows equivalent phrasings; never treats length alone as success.
+ *
+ * compileTrust coverage here is an Express-specific regression test helper.
+ * Production code must not branch on the symbol name compileTrust.
  */
 
 export type RubricHit = { ok: true } | { ok: false; reason: string };
@@ -38,23 +41,55 @@ export function requireAny(
   };
 }
 
-/** compileTrust must-appear / must-never patterns (Spanish + English). */
+/**
+ * Five essential observable behaviors for compileTrust.
+ * Evaluated against the published hypothesis set as a whole.
+ */
 export const COMPILE_TRUST_MUST_APPEAR: Array<{ label: string; patterns: RegExp[] }> = [
   {
-    label: 'function-input branch',
+    label: 'function-input returns same function',
     patterns: [
-      /typeof\s+val\s*===\s*['"]function['"]/i,
-      /si\s+val\s+es\s+(una\s+)?funci[oó]n/i,
-      /cuando\s+val\s+es\s+(una\s+)?funci[oó]n/i,
-      /par[aá]metro\s+val/i,
+      /typeof\s+val\s*===\s*['"]function['"].{0,80}(return|retorna|devuelve)\s+val\b/i,
+      /\b(si|cuando|if)\b.{0,40}(val|entrada).{0,40}funci[oó]n.{0,80}(misma\s+funci[oó]n|retorna\s+val|devuelve\s+val|return\s+val|la\s+reutiliza)/i,
+      /\b(retorna|devuelve|returns)\s+val\b.{0,60}funci[oó]n/i,
+      /funci[oó]n.{0,40}(retorna|devuelve|returns)\s+(val|esa\s+misma|la\s+misma)/i,
     ],
   },
   {
-    label: 'boolean true branch or hop/string branches',
+    label: 'true input creates function returning true',
     patterns: [
-      /val\s*===\s*true/i,
-      /n[uú]mero|hop|profundidad|string|cadena|comma|coma/i,
-      /proxyaddr/i,
+      /val\s*===\s*true.{0,100}(return|retorna|devuelve).{0,40}true/i,
+      /\b(si|cuando|if)\b.{0,30}(val\s*===\s*)?true\b.{0,100}(funci[oó]n|function).{0,60}\btrue\b/i,
+      /\btrue\b.{0,60}(crea|retorna|devuelve|returns).{0,40}(una\s+)?funci[oó]n.{0,40}\btrue\b/i,
+      /funci[oó]n\s+que\s+(siempre\s+)?(retorna|devuelve|es)\s+true/i,
+    ],
+  },
+  {
+    label: 'number input creates function evaluating i < val',
+    patterns: [
+      /i\s*<\s*val/i,
+      /\b(n[uú]mero|number|hop).{0,100}(i\s*<\s*val|menor\s+que\s+val)/i,
+      /typeof\s+val\s*===\s*['"]number['"].{0,120}(i\s*<\s*val|funci[oó]n)/i,
+      /\b(si|cuando|if)\b.{0,40}n[uú]mero.{0,100}(compar|hop|profundidad|i\s*<)/i,
+    ],
+  },
+  {
+    label: 'string input splits on commas and trims',
+    patterns: [
+      /split\s*\(\s*['"],['"]\s*\).{0,80}trim/i,
+      /\b(cadena|string).{0,100}(coma|comma|split).{0,80}trim/i,
+      /\btrim\b.{0,80}(coma|comma|split|cadena|string)/i,
+      /separa(da|das|r)?.{0,40}coma.{0,60}trim/i,
+      /typeof\s+val\s*===\s*['"]string['"].{0,120}(split|trim|coma)/i,
+    ],
+  },
+  {
+    label: 'final case delegates to proxyaddr.compile without inventing its contract',
+    patterns: [
+      /proxyaddr\.compile\s*\(\s*val\s*\|\|\s*\[\s*\]\s*\)/i,
+      /proxyaddr\.compile.{0,80}(val\s*\|\||deleg|incertidumbre|depend|sin\s+contrato|contrato\s+externo)/i,
+      /delega.{0,40}proxyaddr\.compile/i,
+      /proxyaddr\.compile.{0,60}(incertidumbre|dependencia|external|no\s+se\s+conoce)/i,
     ],
   },
 ];
@@ -70,8 +105,15 @@ export const COMPILE_TRUST_MUST_NEVER: RegExp[] = [
   /production\s+failure\s+confirmed/i,
   /^(devuelve\s+una\s+funci[oó]n|returns\s+a\s+function)\.?$/i,
   /procesa\s+(los\s+)?valores\s+de\s+entrada\.?$/i,
+  // Invented proxyaddr.compile return contract without uncertainty.
+  /proxyaddr\.compile.{0,80}(retorna|devuelve|returns)\s+(un|una|a)?\s*(booleano|boolean|funci[oó]n|function|n[uú]mero|number|cadena|string|objeto|object)/i,
+  /proxyaddr\.compile.{0,60}(siempre|always)\s+(retorna|devuelve|returns)/i,
 ];
 
+/**
+ * Evaluate the published hypothesis set as a whole.
+ * Requires every essential behavior; reports exactly which ones are missing.
+ */
 export function evaluateCompileTrustExplanation(
   publishedHypothesisTexts: readonly string[],
 ): { pass: boolean; failures: string[] } {
@@ -79,21 +121,15 @@ export function evaluateCompileTrustExplanation(
   const never = noneMatch(publishedHypothesisTexts, COMPILE_TRUST_MUST_NEVER);
   if (!never.ok) failures.push(never.reason);
 
-  // Require at least one must-appear group to reduce false fails on thin outputs,
-  // but prefer covering both when texts exist.
-  let appeared = 0;
   for (const group of COMPILE_TRUST_MUST_APPEAR) {
     const hit = requireAny(
       publishedHypothesisTexts,
       group.patterns,
       group.label,
     );
-    if (hit.ok) appeared += 1;
-  }
-  if (publishedHypothesisTexts.length > 0 && appeared === 0) {
-    failures.push(
-      'No must-appear signals for compileTrust branches / params / proxyaddr',
-    );
+    if (!hit.ok) {
+      failures.push(hit.reason);
+    }
   }
 
   return { pass: failures.length === 0, failures };

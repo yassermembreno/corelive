@@ -13,7 +13,8 @@
     "test:coverage": "vitest run --coverage",
     "eval": "tsx eval/run-deterministic.ts",
     "eval:model": "tsx eval/run-agentic.ts",
-    "eval:compare": "tsx eval/run-comparison.ts"
+    "eval:compare": "tsx eval/run-comparison.ts",
+    "eval:compile-trust": "tsx eval/run-compile-trust.ts"
   },
   "dependencies": {
     "@corelive/core-engine": "workspace:*",

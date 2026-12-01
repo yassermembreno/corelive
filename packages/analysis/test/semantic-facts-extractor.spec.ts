@@ -164,4 +164,41 @@ function check(value) {
     expect(facts!.parameters.map((p) => p.name)).toEqual(['a', 'b']);
     expect(facts!.returns.length).toBeGreaterThanOrEqual(1);
   });
+
+  it('resolves assignment-style exports from an absolute-startLine excerpt slice', () => {
+    const full = `// header
+exports.compileTrust = function(val) {
+  if (typeof val === 'function') return val;
+  if (val === true) return function(){ return true };
+  return proxyaddr.compile(val || []);
+};
+`;
+    const lines = full.split(/\n/);
+    // Simulate SourceEvidenceTool slice: absolute startLine=2, content begins at that line.
+    const slice = lines.slice(1).join('\n');
+    const facts = extractSemanticFacts({
+      symbolId: 'n_ct',
+      filePath: 'lib/utils.js',
+      content: slice,
+      startLine: 2,
+      endLine: 6,
+      symbolName: 'compileTrust()',
+      nodeType: 'FUNCTION',
+    });
+    expect(facts!.parameters.map((p) => p.name)).toEqual(['val']);
+    expect(facts!.returns.some((r) => r.kind === 'external_call')).toBe(true);
+    expect(facts!.returns.some((r) => r.kind === 'literal')).toBe(false);
+  });
+
+  it('resolves simple identifier assignment functions by name', () => {
+    const facts = extractSemanticFacts({
+      symbolId: 'n',
+      filePath: 'f.js',
+      content: 'foo = function(x) { return x; };\n',
+      startLine: 1,
+      symbolName: 'foo',
+    });
+    expect(facts!.parameters.map((p) => p.name)).toEqual(['x']);
+    expect(facts!.returns.some((r) => r.kind === 'identifier')).toBe(true);
+  });
 });

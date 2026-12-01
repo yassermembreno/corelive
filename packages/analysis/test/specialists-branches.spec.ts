@@ -238,8 +238,16 @@ describe('specialist branch coverage', () => {
       context.view(),
     );
     expect(ok.findings.length).toBeGreaterThan(3);
-    expect(ok.findings.some((f) => f.field === 'motivation')).toBe(true);
-    expect(ok.findings.some((f) => f.field === 'participation')).toBe(true);
+    expect(
+      ok.findings.some(
+        (f) => f.kind === 'hypothesis' && f.field === 'motivation',
+      ),
+    ).toBe(true);
+    expect(
+      ok.findings.some(
+        (f) => f.kind === 'hypothesis' && f.field === 'participation',
+      ),
+    ).toBe(true);
     expect(ok.execution.status).toBe('ok');
 
     const trivialOnly = JSON.stringify({
@@ -250,19 +258,26 @@ describe('specialist branch coverage', () => {
       motivation: null,
       consequences: [],
     });
-    const empty = await new CodeSpecialist(modelReturning(trivialOnly)).execute(
+    const trivialProposed = await new CodeSpecialist(
+      modelReturning(trivialOnly),
+    ).execute(
       {
-        taskId: 'code-empty',
+        taskId: 'code-trivial',
         kind: 'analyze_code',
         requiredCapabilities: ['code'],
         dependsOn: [],
       },
       context.view(),
     );
-    expect(empty.execution.status).toBe('invalid');
-    expect(empty.limitations.some((l) => l.code === 'CODE_SPECIALIST_EMPTY')).toBe(
-      true,
-    );
+    // Invalid-but-correctable findings are proposed so the Evidence Reviewer
+    // can preserve the rejection reason for a bounded revise round.
+    expect(trivialProposed.execution.status).toBe('ok');
+    expect(trivialProposed.findings).toHaveLength(1);
+    const trivialFinding = trivialProposed.findings[0];
+    expect(trivialFinding?.kind).toBe('hypothesis');
+    if (trivialFinding?.kind === 'hypothesis') {
+      expect(trivialFinding.text).toBe('returns a function');
+    }
   });
 
   it('ImpactSpecialist gates canHandle and parses consequences', async () => {

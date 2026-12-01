@@ -37,10 +37,15 @@ describe('understanding context', () => {
       name: 'beta',
       depth: 1,
       edgeType: EdgeType.CALLS,
+      pathEdgeIds: [] as string[],
     };
     const ctx = buildUnderstandingContext({
       symbol: { name: 'gamma', type: 'FUNCTION', filePath: 'g.ts' },
-      sourceEvidence: { status: 'unavailable', reason: 'missing' },
+      sourceEvidence: {
+        status: 'unavailable',
+        snapshotId: 'snap_u',
+        reason: 'missing',
+      },
       incoming: { callers: [reach] },
       outgoing: { imports: [reach] },
       evidence: [{ filePath: 'g.ts', location: 'L1' }],

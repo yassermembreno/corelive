@@ -19,11 +19,6 @@ import type {
   ReadonlySharedReasoningContext,
 } from '../types.js';
 import { estimateTokensFromText } from '../types.js';
-import {
-  isExcerptEcho,
-  isTrivialHypothesisText,
-  reviewAgainstSemanticFacts,
-} from './hypothesis-quality.js';
 import type { SemanticFacts } from '../../tools/semantic-facts-extractor.js';
 
 const PROMPT_VERSION = 'v1';
@@ -99,10 +94,16 @@ export class CodeSpecialist implements Specialist {
       'Code specialist constraints:',
       '- Emit ONLY functional hypotheses (responsibility, behavior, participation).',
       '- Do NOT emit relational claims (claims must be []).',
+      '- consequences must be [].',
       '- Cite only authorized evidence ids.',
       '- Keep functional statements as hypotheses.',
       '- Write hypothesis text in Spanish.',
       '- Contrast semanticFacts.parameters vs .returns vs .branches; no input/return confusion.',
+      '- responsibility: concrete functional purpose, not an argument inventory.',
+      '- behavior: synthesize important AST branches/returns; do not merely say it receives a parameter.',
+      '- Distinguish the main function return from nested/external dependency results.',
+      '- participation: null when no justified interaction/relation exists.',
+      '- Do not invent undemonstrated return types for external calls.',
     ].join('\n');
 
     try {
@@ -184,8 +185,8 @@ export class CodeSpecialist implements Specialist {
     task: SpecialistTask,
     evidenceIds: string[],
     nodeIds: string[],
-    excerpt: string | null,
-    semanticFacts: SemanticFacts | null,
+    _excerpt: string | null,
+    _semanticFacts: SemanticFacts | null,
   ): HypothesisFinding[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return [];
@@ -199,23 +200,21 @@ export class CodeSpecialist implements Specialist {
       value: unknown,
       idSuffix: string,
     ) => {
-      if (!value || typeof value !== 'object' || Array.isArray(value)) return;
+      // Explicit null is intentional (e.g. participation: null).
+      if (value === null || value === undefined) return;
+      if (typeof value !== 'object' || Array.isArray(value)) return;
       const h = value as Record<string, unknown>;
       const text = typeof h.text === 'string' ? h.text.trim() : '';
+      // Empty text is not a correctable finding.
       if (!text) return;
-      if (isTrivialHypothesisText(text) || isExcerptEcho(text, excerpt)) {
-        return;
-      }
-      const against = reviewAgainstSemanticFacts(text, semanticFacts, field);
-      if (against && against.status !== 'Accepted') {
-        return;
-      }
+      // Filter unauthorized refs; keep the finding even with empty refs so the
+      // Evidence Reviewer can request a citation via RevisionRequested feedback
+      // instead of silently dropping invalid-but-correctable output.
       const refs = Array.isArray(h.evidenceRefs)
         ? h.evidenceRefs.filter(
             (r): r is string => typeof r === 'string' && allowed.has(r),
           )
         : [];
-      if (refs.length < 1) return;
       findings.push({
         kind: 'hypothesis',
         id: `code-${idSuffix}`,

@@ -9,6 +9,8 @@ import {
   type AuthorizedIds,
   type AuthorizedRelation,
 } from '../specialist/output-validator.js';
+import type { SemanticFacts } from '../tools/semantic-facts-extractor.js';
+import { countStructuralAnchors } from './specialists/hypothesis-quality.js';
 import { publishableEntries } from './reasoning-ledger.js';
 import type { SharedReasoningContext } from './shared-reasoning-context.js';
 import type {
@@ -17,6 +19,79 @@ import type {
   RelationFinding,
 } from './types.js';
 import { relationFindingToClaim } from './types.js';
+
+/**
+ * When semanticFacts expose observable branches/returns, require the accepted
+ * hypothesis set to cover branch conditions — not only a single external call.
+ * Never invent text.
+ */
+export function assessSemanticCoverage(
+  acceptedHypothesisTexts: readonly string[],
+  facts: SemanticFacts | null | undefined,
+): Limitation | null {
+  if (!facts) return null;
+  const branchFacts = facts.branches.filter(
+    (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+  );
+  const branchCount = branchFacts.length;
+  const hasAnchors =
+    branchCount > 0 ||
+    facts.returns.length > 0 ||
+    facts.calls.length > 0 ||
+    facts.transformations.length > 0;
+  if (!hasAnchors) return null;
+
+  if (acceptedHypothesisTexts.length === 0) {
+    return {
+      code: 'INSUFFICIENT_COVERAGE',
+      message:
+        'Cobertura insuficiente del comportamiento observable: no se publicaron hipótesis verificadas tras las revisiones permitidas.',
+    };
+  }
+
+  const combined = acceptedHypothesisTexts.join('\n').toLowerCase();
+  const hits = countStructuralAnchors(combined, facts);
+
+  let branchOverlaps = 0;
+  for (const b of branchFacts) {
+    if (!b.conditionText) continue;
+    const cond = b.conditionText.replace(/\s+/g, ' ').trim().toLowerCase();
+    if (cond.length >= 4 && combined.includes(cond)) {
+      branchOverlaps += 1;
+      continue;
+    }
+    if (
+      /typeof/.test(cond) &&
+      /typeof/.test(combined) &&
+      (cond.includes('function')
+        ? /function|funci[oó]n/.test(combined)
+        : cond.includes('number')
+          ? /number|n[uú]mero/.test(combined)
+          : cond.includes('string')
+            ? /string|cadena/.test(combined)
+            : cond.includes('true')
+              ? /\btrue\b/.test(combined)
+              : false)
+    ) {
+      branchOverlaps += 1;
+    } else if (cond.includes('true') && /\btrue\b/.test(combined)) {
+      branchOverlaps += 1;
+    }
+  }
+
+  // Multi-branch symbols must mention branch conditions; a lone external-call
+  // mention is not enough coverage of the observable behavior.
+  const requiredHits = branchCount >= 2 ? Math.min(3, branchCount) : 1;
+  const requiredBranches = branchCount >= 4 ? 2 : branchCount >= 2 ? 1 : 0;
+  if (hits < requiredHits || branchOverlaps < requiredBranches) {
+    return {
+      code: 'INSUFFICIENT_COVERAGE',
+      message:
+        'Cobertura insuficiente del comportamiento observable: las hipótesis aceptadas no anclan las ramas, retornos o transformaciones disponibles en la evidencia estructural.',
+    };
+  }
+  return null;
+}
 
 export type ReasoningAuditSummary = {
   executionId: string;
@@ -172,6 +247,17 @@ export function adaptContextToInferred(
       code: 'INTERNAL_FINDINGS_OMITTED',
       message: `${unmapped.length} accepted finding(s) retained in ledger only`,
     });
+  }
+
+  const acceptedTexts = acceptedHypos
+    .filter((e) => e.finding.kind === 'hypothesis')
+    .map((e) => (e.finding.kind === 'hypothesis' ? e.finding.text : ''));
+  const coverageGap = assessSemanticCoverage(
+    acceptedTexts,
+    view.analysisSeed?.semanticFacts ?? null,
+  );
+  if (coverageGap) {
+    limitations.push(coverageGap);
   }
 
   return {

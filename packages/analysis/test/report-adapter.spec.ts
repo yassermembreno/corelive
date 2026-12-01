@@ -3,7 +3,11 @@ import { describe, expect, it } from 'vitest';
 import { EdgeType } from '@corelive/domain';
 
 import { resolveLimits } from '../src/contracts/limits.js';
-import { adaptContextToInferred } from '../src/reasoning/report-adapter.js';
+import {
+  adaptContextToInferred,
+  assessSemanticCoverage,
+} from '../src/reasoning/report-adapter.js';
+import type { SemanticFacts } from '../src/tools/semantic-facts-extractor.js';
 import { createReasoningContext } from '../src/reasoning/shared-reasoning-context.js';
 import { explainFixtureSnapshot } from './helpers/in-memory-repo.js';
 
@@ -263,5 +267,64 @@ describe('adaptContextToInferred', () => {
       adapted.limitations.some((l) => l.code === 'INTERNAL_FINDINGS_OMITTED'),
     ).toBe(true);
     expect(adapted.ledgerSummary.revisionRequested).toBeGreaterThanOrEqual(0);
+  });
+
+  it('flags insufficient semantic coverage without inventing hypotheses', () => {
+    expect(assessSemanticCoverage([], null)).toBeNull();
+
+    const facts: SemanticFacts = {
+      symbolId: 'n',
+      sourceRange: { filePath: 'f.js', startLine: 1 },
+      parameters: [{ name: 'val' }],
+      branches: [
+        {
+          kind: 'if',
+          conditionText: "typeof val === 'function'",
+          startLine: 2,
+          endLine: 2,
+        },
+        {
+          kind: 'if',
+          conditionText: 'val === true',
+          startLine: 3,
+          endLine: 3,
+        },
+      ],
+      returns: [
+        {
+          kind: 'external_call',
+          text: 'proxyaddr.compile(val || [])',
+          callee: 'proxyaddr.compile',
+          startLine: 4,
+          endLine: 4,
+        },
+      ],
+      calls: [],
+      transformations: [],
+      limitations: [],
+    };
+
+    const empty = assessSemanticCoverage([], facts);
+    expect(empty?.code).toBe('INSUFFICIENT_COVERAGE');
+
+    const thin = assessSemanticCoverage(
+      ['La función recibe un parámetro de entrada.'],
+      facts,
+    );
+    expect(thin?.code).toBe('INSUFFICIENT_COVERAGE');
+
+    const onlyExternal = assessSemanticCoverage(
+      ['Llamar a la función proxyaddr.compile con el valor de entrada.'],
+      facts,
+    );
+    expect(onlyExternal?.code).toBe('INSUFFICIENT_COVERAGE');
+
+    const covered = assessSemanticCoverage(
+      [
+        "Si typeof val === 'function' retorna val; si val === true crea una función; delega en proxyaddr.compile con incertidumbre.",
+      ],
+      facts,
+    );
+    expect(covered).toBeNull();
   });
 });

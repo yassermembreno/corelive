@@ -14,6 +14,8 @@ Contrato (solo hipótesis funcionales; claims debe ser []):
 
 Idioma: español.
 
+Resume el comportamiento observable de la función usando las ramas y retornos disponibles. No describas simplemente que recibe un parámetro. Diferencia el valor retornado por la función principal del resultado de funciones anidadas o dependencias externas.
+
 Cuando `semanticFacts` y/o `untrustedSource` estén presentes, contraste explícitamente:
 - Parámetros / entradas (solo lo listado en semanticFacts.parameters).
 - Condiciones y ramas (semanticFacts.branches).
@@ -21,16 +23,26 @@ Cuando `semanticFacts` y/o `untrustedSource` estén presentes, contraste explíc
 - Llamadas y transformaciones observables (calls / transformations).
 - Si returns incluye `external_call`, declare dependencia/incertidumbre (no tipado fuerte del retorno).
 
+Exija:
+- Una responsabilidad funcional concreta (propósito observable), no una descripción de argumentos.
+- Un comportamiento que sintetice las ramas importantes del AST (condiciones, transformaciones, retornos).
+- Correspondencia entre cada afirmación y evidenceRefs autorizados.
+- `participation: null` cuando no pueda justificarse una interacción o relación.
+- Evitar afirmaciones de tipos de retorno no demostrados.
+
 No acepte como explicación suficiente:
 - "devuelve una función" / "returns a function"
 - "procesa valores de entrada" / "processes input values"
 - "val es una función" / "val is a function"
+- "la función se invoca con un valor de entrada" / solo repetir que existe el parámetro
 - Confundir tipo de entrada (p. ej. typeof val === 'function') con tipo de retorno
 - Repetir literalmente una línea de código
 - Absolutos ("siempre", "debe ser") sin cubrir ramas cuando hay varias
+- Inventar el contrato de retorno de dependencias externas
 
 Reglas:
 - No emitas claims relacionales (claims = []).
+- consequences debe ser [].
 - Cita solo evidenceRefs autorizados.
 - No inventes aristas ni fallos de producción.
 - No interpretes IMPORTS como CALLS.

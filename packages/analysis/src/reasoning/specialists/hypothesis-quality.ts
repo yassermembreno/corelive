@@ -2,6 +2,9 @@
  * Deterministic Level-2 checks for functional hypothesis quality.
  * Never promotes interpretations to facts. An optional LLM reviewer may
  * implement SemanticHypothesisReviewer but cannot replace Level-1 validation.
+ *
+ * Uses structured SemanticFacts (parameters, branches, returns, calls,
+ * transformations) as structural authority. Regex is only an auxiliary signal.
  */
 
 import type { SemanticFacts } from '../../tools/semantic-facts-extractor.js';
@@ -37,6 +40,11 @@ const TRIVIAL_PATTERNS: RegExp[] = [
   /^utility function\.?$/i,
   /^función de utilidad\.?$/i,
   /^se invoca con una variable de tipo.*$/i,
+  /^la funci[oó]n(\s+\w+)?\s+se invoca con (un |una |el |la )?valor(es)?( de entrada)?\.?$/i,
+  /^la funci[oó]n(\s+\w+)?\s+(recibe|acepta|toma)\s+(un |una |el |la )?(par[aá]metro|argumento|valor|entrada).*$/i,
+  /^the function(\s+\w+)?\s+(is invoked|is called|receives|takes)\s+(with )?(an? |the )?(parameter|argument|input|value).*$/i,
+  /^recibe (un |una |el |la )?(par[aá]metro|argumento|valor)( de entrada)?\.?$/i,
+  /^accepts (an? )?(parameter|argument|input|value)\.?$/i,
 ];
 
 const MIN_SUBSTANTIVE_LEN = 24;
@@ -45,14 +53,57 @@ const ABSOLUTE_PATTERNS =
   /\b(debe ser|siempre|always|must be|nunca falla|never fails)\b/i;
 
 const RETURN_CLAIM =
-  /\b(retorna|retornan|retorno|devuelve|devuelven|return|returns|returning|resultado|sale)\b/i;
+  /\b(retorna|retornan|retorno|devuelve|devuelven|regresa|regresan|return|returns|returning|resultado|sale)\b/i;
 const PARAM_CLAIM =
   /\b(parámetro|parametro|parámetros|parametros|entrada|argumento|argument|recibe|input)\b/i;
+
+const EXISTENCE_ONLY =
+  /\b(se invoca|is invoked|is called|existe|exists|recibe (un |una |el |la )?(par[aá]metro|argumento|valor)|accepts (an? )?(parameter|argument))\b/i;
+
+/** Verb stems — conjugations (normalizan, reutiliza) must match. */
+const PURPOSE_SIGNAL =
+  /\b(normaliz|conviert|transform|compil|deleg|eval[uú]|crea|crean|construy|retorn|devuelv|returns?|returning|seleccion|filtr|adapt|resuelv|determin|habilit|conf[ií]a|reutiliz|trust|proxy)/i;
 
 export function isTrivialHypothesisText(text: string): boolean {
   const trimmed = text.trim();
   if (trimmed.length < MIN_SUBSTANTIVE_LEN) return true;
   return TRIVIAL_PATTERNS.some((re) => re.test(trimmed));
+}
+
+/**
+ * True when the text only restates that the function/parameter exists,
+ * without describing an observable condition, transformation, or return.
+ */
+export function isExistenceOnlyHypothesis(
+  text: string,
+  facts?: SemanticFacts | null,
+): boolean {
+  const trimmed = text.trim();
+  if (TRIVIAL_PATTERNS.some((re) => re.test(trimmed))) return true;
+
+  const lower = trimmed.toLowerCase();
+  const hasExistence = EXISTENCE_ONLY.test(lower);
+  const hasPurpose = PURPOSE_SIGNAL.test(lower);
+  const anchors = facts ? countStructuralAnchors(lower, facts) : 0;
+
+  if (hasExistence && !hasPurpose && anchors === 0) return true;
+
+  // Parameter inventory without observable effect.
+  if (
+    facts &&
+    facts.parameters.length > 0 &&
+    PARAM_CLAIM.test(lower) &&
+    !RETURN_CLAIM.test(lower) &&
+    !PURPOSE_SIGNAL.test(lower) &&
+    anchors === 0
+  ) {
+    const onlyParams = facts.parameters.every((p) =>
+      lower.includes(p.name.toLowerCase()),
+    );
+    if (onlyParams) return true;
+  }
+
+  return false;
 }
 
 export function isExcerptEcho(text: string, excerpt: string | null): boolean {
@@ -92,6 +143,234 @@ export function contradictsPeers(text: string, peerTexts: string[]): string | nu
       return `Contradicts peer hypothesis: "${peer.slice(0, 80)}"`;
     }
   }
+  return null;
+}
+
+function normalizeSnippet(s: string): string {
+  return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+/**
+ * Count how many structured AST anchors the text overlaps.
+ * Uses parameters, branches, returns, calls, and transformations.
+ */
+export function countStructuralAnchors(
+  text: string,
+  facts: SemanticFacts,
+): number {
+  const lower = normalizeSnippet(text);
+  let hits = 0;
+
+  for (const b of facts.branches) {
+    if (!b.conditionText) continue;
+    const cond = normalizeSnippet(b.conditionText);
+    if (cond.length >= 4 && lower.includes(cond)) {
+      hits += 1;
+      continue;
+    }
+    // Soft overlap: key tokens from conditions (typeof, ===, true, number…).
+    if (
+      /typeof/.test(cond) &&
+      /typeof/.test(lower) &&
+      (cond.includes('function')
+        ? /function|funci[oó]n/.test(lower)
+        : cond.includes('number')
+          ? /number|n[uú]mero/.test(lower)
+          : cond.includes('string')
+            ? /string|cadena/.test(lower)
+            : cond.includes('true')
+              ? /\btrue\b/.test(lower)
+              : false)
+    ) {
+      hits += 1;
+    }
+  }
+
+  for (const r of facts.returns) {
+    const rt = normalizeSnippet(r.text);
+    if (r.kind === 'external_call' && r.callee) {
+      const callee = normalizeSnippet(r.callee);
+      if (callee.length >= 3 && lower.includes(callee)) hits += 1;
+      continue;
+    }
+    if (r.kind === 'identifier') {
+      // Require a word-boundary mention plus a return verb — avoid matching
+      // "val" inside "valores".
+      if (
+        rt.length >= 2 &&
+        new RegExp(`\\b${escapeRegExp(rt)}\\b`).test(lower) &&
+        RETURN_CLAIM.test(lower)
+      ) {
+        hits += 1;
+      }
+      continue;
+    }
+    if (r.kind === 'function' && /i\s*<\s*val/.test(r.text) && /i\s*<\s*val/.test(lower)) {
+      hits += 1;
+      continue;
+    }
+    if (
+      rt.length >= 6 &&
+      lower.includes(rt.slice(0, Math.min(rt.length, 40)))
+    ) {
+      hits += 1;
+    }
+  }
+
+  for (const c of facts.calls) {
+    const callee = normalizeSnippet(c.callee);
+    if (callee.length >= 3 && lower.includes(callee)) hits += 1;
+  }
+
+  for (const t of facts.transformations) {
+    const expr = normalizeSnippet(t.expressionText);
+    if (expr.length >= 4 && lower.includes(expr.slice(0, Math.min(expr.length, 40)))) {
+      hits += 1;
+      continue;
+    }
+    if (/split/.test(expr) && /split|coma|comma/.test(lower)) hits += 1;
+    if (/trim/.test(expr) && /trim/.test(lower)) hits += 1;
+  }
+
+  return hits;
+}
+
+function escapeRegExp(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+/**
+ * Field-aware utility checks using structured SemanticFacts.
+ */
+export function reviewFieldUtility(
+  text: string,
+  field: string | undefined,
+  facts: SemanticFacts | null | undefined,
+): SemanticReviewDecision | null {
+  if (!field) return null;
+  const lower = text.toLowerCase();
+
+  if (isExistenceOnlyHypothesis(text, facts)) {
+    return {
+      status: 'RevisionRequested',
+      reason:
+        'La hipótesis solo repite la existencia del parámetro o de la función; describa un propósito, condición, transformación o retorno observable.',
+    };
+  }
+
+  if (field === 'responsibility') {
+    const anchors = facts ? countStructuralAnchors(lower, facts) : 0;
+    const branchHeavy =
+      !!facts &&
+      facts.branches.filter(
+        (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+      ).length >= 2;
+    if (!PURPOSE_SIGNAL.test(lower) && anchors < 1) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'responsibility debe describir el propósito observable (qué hace con la entrada), no el inventario de argumentos.',
+      };
+    }
+    // With multiple observable branches, a purpose verb alone is not enough —
+    // require at least one structural anchor so vague summaries stay out.
+    if (branchHeavy && anchors < 1) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.',
+      };
+    }
+  }
+
+  if (field === 'behavior') {
+    if (!facts) {
+      // Without facts, require at least a condition/return signal in the prose.
+      if (
+        !RETURN_CLAIM.test(lower) &&
+        !/\b(si |cuando|if |rama|branch|caso)\b/i.test(lower)
+      ) {
+        return {
+          status: 'RevisionRequested',
+          reason:
+            'behavior debe explicar al menos una condición, transformación o retorno respaldado.',
+        };
+      }
+      return null;
+    }
+    const anchors = countStructuralAnchors(lower, facts);
+    const branchHeavy =
+      facts.branches.filter(
+        (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+      ).length >= 2;
+    const hasConditionOrReturn =
+      RETURN_CLAIM.test(lower) ||
+      /\b(si |cuando|if |rama|branch|caso)\b/i.test(lower) ||
+      facts.transformations.some((t) =>
+        /split|trim|map|filter/.test(t.expressionText) &&
+        new RegExp(t.expressionText.slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(
+          lower,
+        ),
+      ) ||
+      /split|trim|coma|comma/.test(lower);
+    if (anchors < 1 && !hasConditionOrReturn) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'behavior debe anclar al menos una condición, transformación o retorno presente en semanticFacts.',
+      };
+    }
+    // A lone external-call mention is not enough when multiple branches exist.
+    if (
+      branchHeavy &&
+      !/\b(si |cuando|if |typeof|rama|branch|caso|true|número|number|cadena|string)\b/i.test(
+        lower,
+      )
+    ) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'behavior debe sintetizar condiciones o ramas observables; no limite la explicación a una sola llamada externa.',
+      };
+    }
+  }
+
+  if (field === 'participation') {
+    if (!facts) {
+      if (
+        !/\b(import|llama|calls|caller|call|relaci[oó]n|consumer|consumidor|participa)\b/i.test(
+          lower,
+        )
+      ) {
+        return {
+          status: 'RevisionRequested',
+          reason:
+            'participation debe aportar una interacción o relación respaldada; use null si no hay evidencia.',
+        };
+      }
+      return null;
+    }
+    const hasCallAnchor =
+      facts.calls.some((c) => lower.includes(c.callee.toLowerCase())) ||
+      facts.returns.some(
+        (r) =>
+          r.kind === 'external_call' &&
+          r.callee != null &&
+          lower.includes(r.callee.toLowerCase()),
+      );
+    const hasRelationSignal =
+      /\b(import|llama|calls|caller|call|relaci[oó]n|consumer|consumidor|delega|proxyaddr)\b/i.test(
+        lower,
+      );
+    if (!hasCallAnchor && !hasRelationSignal) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'participation no aporta interacción o relación respaldada; use null si no existe evidencia.',
+      };
+    }
+  }
+
   return null;
 }
 
@@ -136,10 +415,10 @@ export function reviewAgainstSemanticFacts(
           PARAM_CLAIM.test(lower) &&
           paramNames.some((n) => lower.includes(n));
         const claimsReturnIsThatType =
-          /\b(retorna|devuelve|returns)\b.{0,40}\b(function|función|boolean|number|string|object)\b/i.test(
+          /\b(retorna|devuelve|regresa|returns)\b.{0,40}\b(function|función|boolean|booleano|number|n[uú]mero|string|cadena|object|objeto)\b/i.test(
             text,
           ) ||
-          /\b(function|función|boolean|number|string|object)\b.{0,40}\b(retorna|devuelve|returns)\b/i.test(
+          /\b(function|función|boolean|booleano|number|n[uú]mero|string|cadena|object|objeto)\b.{0,40}\b(retorna|devuelve|regresa|returns)\b/i.test(
             text,
           );
         if (claimsReturnIsThatType && !mentionsParamAsInput) {
@@ -169,12 +448,19 @@ export function reviewAgainstSemanticFacts(
   // because a parameter (e.g. val) may be a function, while returns also include
   // external_call / mixed kinds across branches.
   const claimsOverallReturnIsFunction =
-    /\b(retorna|devuelve|returns)\b.{0,40}\b(una )?funci[oó]n\b/i.test(text) ||
+    /\b(retorna|devuelve|regresa|returns)\b.{0,40}\b(una )?funci[oó]n\b/i.test(
+      text,
+    ) ||
     /\breturns a function\b/i.test(text) ||
     /\bel retorno es una funci[oó]n\b/i.test(text);
+  // Only flag explicit scalar return-type claims ("regresa un booleano"),
+  // not nearby words like "si es número, retorna una función".
+  const claimsOverallReturnIsScalar =
+    /\b(retorna|devuelve|regresa|returns)\s+(un |una |a )?(valor\s+)?(booleano|boolean|n[uú]mero|number|cadena|string)\b/i.test(
+      text,
+    );
   if (
-    claimsOverallReturnIsFunction &&
-    paramNames.some((n) => lower.includes(n)) &&
+    (claimsOverallReturnIsFunction || claimsOverallReturnIsScalar) &&
     hasExternalReturn &&
     returnKinds.size > 1
   ) {
@@ -183,7 +469,18 @@ export function reviewAgainstSemanticFacts(
       lower.includes('si ') ||
       lower.includes('cuando') ||
       lower.includes('proxyaddr') ||
-      lower.includes('depend');
+      lower.includes('depend') ||
+      lower.includes('typeof') ||
+      lower.includes('de lo contrario') ||
+      lower.includes('otherwise');
+    // Scalar overall returns are never justified when external_call is present.
+    if (claimsOverallReturnIsScalar) {
+      return {
+        status: 'RevisionRequested',
+        reason:
+          'semanticFacts: no afirme un retorno booleano/número/cadena global; hay retornos mixtos incluyendo llamada externa — describa por rama sin inventar el tipo.',
+      };
+    }
     if (!mentionsBranches) {
       return {
         status: 'RevisionRequested',
@@ -194,17 +491,29 @@ export function reviewAgainstSemanticFacts(
   }
 
   if (hasExternalReturn && RETURN_CLAIM.test(lower)) {
+    const externalCallees = facts.returns
+      .filter((r) => r.kind === 'external_call' && r.callee)
+      .map((r) => r.callee!.toLowerCase());
+    const mentionsExternalCallee = externalCallees.some((c) =>
+      lower.includes(c),
+    );
     const strongTyping =
-      /\b(siempre retorna|siempre devuelve|retorna (un |una )?(función|function|boolean|número|number|string)|tipo de retorno es)\b/i.test(
-        text,
-      );
+      /\b(siempre retorna|siempre devuelve|tipo de retorno es)\b/i.test(text) ||
+      (mentionsExternalCallee &&
+        /\b(retorna|devuelve|returns)\s+(un|una|a)?\s*(funci[oó]n|function|booleano|boolean|n[uú]mero|number|cadena|string|objeto|object)\b/i.test(
+          text,
+        ));
+    // Mentioning the callee name alone is NOT uncertainty — require an
+    // explicit hedge so invented external contracts are rejected.
     const hasUncertainty =
       lower.includes('incertidumbre') ||
       lower.includes('depend') ||
-      lower.includes('proxyaddr') ||
       lower.includes('external') ||
       lower.includes('no se conoce') ||
-      lower.includes('sin contrato');
+      lower.includes('sin contrato') ||
+      lower.includes('contrato externo') ||
+      lower.includes('uncertain') ||
+      lower.includes('unknown');
     if (strongTyping && !hasUncertainty) {
       return {
         status: 'RevisionRequested',
@@ -277,6 +586,15 @@ export class DeterministicSemanticReviewer implements SemanticHypothesisReviewer
         status: 'RevisionRequested',
         reason: peer,
       };
+    }
+
+    const utility = reviewFieldUtility(
+      input.text,
+      input.field,
+      input.semanticFacts,
+    );
+    if (utility) {
+      return utility;
     }
 
     const againstFacts = reviewAgainstSemanticFacts(

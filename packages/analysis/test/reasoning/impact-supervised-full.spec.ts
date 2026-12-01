@@ -29,7 +29,7 @@ describe('supervised impact collaboration', () => {
     const ev = seed.authorizedIds.evidenceIds[0]!;
     const edge = seed.authorizedIds.edgeIds[0]!;
     const behavior =
-      'Si la entrada es función la reutiliza; booleanos y números se normalizan con ramas explícitas.';
+      'Si la entrada es función la reutiliza; si es booleano o número normaliza la entrada y retorna un evaluador según la rama.';
     const consequence =
       'Revisar beta como candidato consumer: incertidumbre de alcance si cambia la firma pública.';
 

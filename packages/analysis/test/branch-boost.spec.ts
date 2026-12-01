@@ -125,8 +125,8 @@ describe('branch boost coverage', () => {
     );
 
     const applied = applyReviewDecisionsToContext(
-      context.view().claims,
-      context.view().hypotheses,
+      [...context.view().claims],
+      [...context.view().hypotheses],
       decisions,
       'evidence-reviewer',
       1,

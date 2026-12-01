@@ -97,6 +97,7 @@ describe('query presenter', () => {
     const withSource = presentEvidence(evidence, {
       sourceEvidence: {
         status: 'verified',
+        snapshotId: 'snap_explain',
         content: 'function gamma() {}',
         filePath: 'src/gamma.ts',
         startLine: 1,
@@ -108,13 +109,18 @@ describe('query presenter', () => {
     expect(withSource).toMatch(/function gamma/);
 
     const unavailable = presentEvidence(evidence, {
-      sourceEvidence: { status: 'unavailable', reason: 'missing file' },
+      sourceEvidence: {
+        status: 'unavailable',
+        snapshotId: 'snap_explain',
+        reason: 'missing file',
+      },
     });
     expect(unavailable).toMatch(/Código fuente no disponible: missing file/);
 
     const partialNoContent = presentEvidence(evidence, {
       sourceEvidence: {
         status: 'partial',
+        snapshotId: 'snap_explain',
         filePath: 'src/gamma.ts',
         startLine: 1,
         reason: 'truncated',
