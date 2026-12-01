@@ -120,7 +120,7 @@ function registryWith(
   } else {
     registry.register(new DependencySpecialist());
   }
-  registry.register(new CodeSpecialist(model, silentAnalysisLogger));
+  registry.register(new CodeSpecialist(model));
   registry.register(new EvidenceReviewer());
   return registry;
 }

@@ -17,8 +17,9 @@ const miniRepo = join(
 async function runCli(
   args: string[],
   env: Record<string, string | undefined>,
-): Promise<{ code: number; stdout: string; stderr: string }> {
+): Promise<{ code: number; stdout: string; stderr: string; command: string }> {
   const { spawn } = await import('node:child_process');
+  const command = `cli.ts ${args.join(' ')}`;
   return new Promise((resolve, reject) => {
     const child = spawn(
       process.execPath,
@@ -39,9 +40,28 @@ async function runCli(
     });
     child.on('error', reject);
     child.on('close', (code) => {
-      resolve({ code: code ?? 1, stdout, stderr });
+      resolve({ code: code ?? 1, stdout, stderr, command });
     });
   });
+}
+
+function expectExitZero(result: {
+  code: number;
+  stdout: string;
+  stderr: string;
+  command: string;
+}): void {
+  if (result.code !== 0) {
+    throw new Error(
+      [
+        `CLI exited ${result.code} for: ${result.command}`,
+        `--- stdout ---`,
+        result.stdout || '(empty)',
+        `--- stderr ---`,
+        result.stderr || '(empty)',
+      ].join('\n'),
+    );
+  }
 }
 
 describe('phase2 analysis CLI', () => {
@@ -51,13 +71,13 @@ describe('phase2 analysis CLI', () => {
       const index = await runCli(['index', miniRepo], {
         CORELIVE_DATA_DIR: dataDir,
       });
-      expect(index.code).toBe(0);
+      expectExitZero(index);
 
       const explain = await runCli(
         ['explain', '.reserve()', '--no-model', '--json'],
         { CORELIVE_DATA_DIR: dataDir },
       );
-      expect(explain.code).toBe(0);
+      expectExitZero(explain);
       const explainReport = JSON.parse(explain.stdout);
       expect(explainReport.operation).toBe('explain');
       expect(explainReport.observed.node.name).toBe('.reserve()');
@@ -69,7 +89,7 @@ describe('phase2 analysis CLI', () => {
         ['analyze', 'impact', '.reserve()', '--no-model', '--json', '--depth', '3'],
         { CORELIVE_DATA_DIR: dataDir },
       );
-      expect(impact.code).toBe(0);
+      expectExitZero(impact);
       const impactReport = JSON.parse(impact.stdout);
       expect(impactReport.operation).toBe('impact');
       expect(impactReport.derived.impact.structuralConsumers.length).toBeGreaterThan(
@@ -91,13 +111,13 @@ describe('phase2 analysis CLI', () => {
       const index = await runCli(['index', miniRepo], {
         CORELIVE_DATA_DIR: dataDir,
       });
-      expect(index.code).toBe(0);
+      expectExitZero(index);
 
       const impact = await runCli(
         ['analyze', 'impact', '.reserve()', '--no-model', '--depth', '3'],
         { CORELIVE_DATA_DIR: dataDir },
       );
-      expect(impact.code).toBe(0);
+      expectExitZero(impact);
       expect(impact.stdout).toContain('Análisis de impacto:');
       expect(impact.stdout).toContain('Ubicación:');
       expect(impact.stdout).toContain('Limitaciones:');
@@ -107,7 +127,7 @@ describe('phase2 analysis CLI', () => {
       const explain = await runCli(['explain', '.reserve()', '--no-model'], {
         CORELIVE_DATA_DIR: dataDir,
       });
-      expect(explain.code).toBe(0);
+      expectExitZero(explain);
       expect(explain.stdout).toContain('Explicación:');
       expect(explain.stdout).toContain('--repo');
     } finally {
@@ -121,7 +141,7 @@ describe('phase2 analysis CLI', () => {
       const index = await runCli(['index', miniRepo], {
         CORELIVE_DATA_DIR: dataDir,
       });
-      expect(index.code).toBe(0);
+      expectExitZero(index);
 
       const explain = await runCli(
         [
@@ -134,7 +154,7 @@ describe('phase2 analysis CLI', () => {
         ],
         { CORELIVE_DATA_DIR: dataDir },
       );
-      expect(explain.code).toBe(0);
+      expectExitZero(explain);
       const report = JSON.parse(explain.stdout);
       expect(report.operation).toBe('explain');
       expect(report).not.toHaveProperty('sourceEvidence');

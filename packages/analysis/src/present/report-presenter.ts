@@ -63,10 +63,35 @@ function limitationPhrase(limitation: Limitation, debug: boolean): string {
       return 'Se incluyeron relaciones de contención jerárquica a petición explícita.';
     case 'TEST_EVIDENCE_UNAVAILABLE':
       return 'No hay evidencia de pruebas asociada en este análisis.';
+    case 'EXECUTION_TIMEOUT':
+      return 'La ejecución supervisada agotó el tiempo disponible.';
+    case 'BUDGET_EXHAUSTED':
+      return 'Se agotó el presupuesto de llamadas al modelo o de tokens.';
+    case 'SPECIALIST_FAILED':
+      return debug
+        ? `Un especialista falló (${limitation.message}).`
+        : 'Un especialista falló; se conservan los hechos del grafo.';
+    case 'MERGE_REJECTED':
+      return debug
+        ? `Se rechazó una contribución (${limitation.message}).`
+        : 'Se rechazó una contribución incompatible con el contexto compartido.';
+    case 'PENDING_REVIEW':
+      return 'Quedan hallazgos sin revisar; no se publicaron como interpretaciones.';
+    case 'REVIEW_UNRESOLVED':
+      return 'Uno o más hallazgos agotaron rondas de revisión sin aceptación.';
+    case 'CODE_SPECIALIST':
+    case 'CODE_SPECIALIST_EMPTY':
+    case 'IMPACT_SPECIALIST':
+      return debug
+        ? `[${limitation.code}] ${limitation.message}`
+        : 'La interpretación del modelo no aportó hipótesis válidas.';
     default:
       return debug
         ? `[${limitation.code}] ${limitation.message}`
-        : limitation.message;
+        : /[A-Za-z]{3,}/.test(limitation.message) &&
+            !/[áéíóúñ¿¡]/i.test(limitation.message)
+          ? `Limitación técnica (${limitation.code}).`
+          : limitation.message;
   }
 }
 
@@ -253,58 +278,103 @@ function buildSummary(report: AnalysisReport): string[] {
     }
   }
 
-  if (report.inferred?.responsibility?.text) {
-    lines.push(
-      `Hipótesis de responsabilidad: ${report.inferred.responsibility.text}`,
-    );
-  }
-
+  // Responsibility hypotheses belong only in the interpretation section.
   return lines;
+}
+
+function edgeTypeLabel(type: EdgeType | string): string {
+  switch (type) {
+    case EdgeType.CALLS:
+    case 'CALLS':
+      return 'llamada';
+    case EdgeType.IMPORTS:
+    case 'IMPORTS':
+      return 'importación';
+    case EdgeType.REFERENCES:
+    case 'REFERENCES':
+      return 'mención';
+    case EdgeType.CONTAINS:
+    case 'CONTAINS':
+      return 'contención';
+    default:
+      return String(type);
+  }
 }
 
 function buildReviewSection(report: AnalysisReport): string[] {
   const lines: string[] = ['Qué conviene revisar:'];
 
   if (report.operation === 'impact' && report.derived.impact) {
-    const names = new Set(
-      [
-        ...report.derived.impact.structuralConsumers,
-        ...report.derived.impact.moduleBindings,
-        ...report.derived.impact.references,
-      ].map((r) => r.name),
-    );
-    if (names.size === 0) {
+    const candidates = [
+      ...report.derived.impact.structuralConsumers.map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+      ...report.derived.impact.moduleBindings.map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+      ...report.derived.impact.references.map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+    ];
+    if (candidates.length === 0) {
       lines.push(
         'No hay consumidores conocidos en el grafo; revise el propio componente y su documentación.',
       );
     } else {
-      lines.push(
-        'Los módulos anteriores podrían requerir revisión si cambia la interfaz de este componente.',
-      );
+      const seen = new Set<string>();
+      for (const c of candidates) {
+        const key = `${c.name}|${c.kind}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push(
+          `- ${c.name} (${c.kind}): revisar si cambia el comportamiento o la interfaz de ${report.observed.node.name}.`,
+        );
+      }
     }
   } else if (report.derived.explain) {
     const explain = report.derived.explain;
-    const hasIncoming =
-      explain.callers.length > 0 ||
-      (explain.moduleBindings?.length ?? 0) > 0 ||
-      (explain.references?.length ?? 0) > 0;
-    const hasOutgoing = Object.values(explain.outgoingByType).some(
-      (list) => list.length > 0,
-    );
-    if (!hasIncoming && !hasOutgoing) {
+    const items: Array<{ name: string; kind: string }> = [
+      ...explain.callers.map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+      ...(explain.moduleBindings ?? []).map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+      ...(explain.references ?? []).map((r) => ({
+        name: r.name,
+        kind: edgeTypeLabel(r.edgeType),
+      })),
+    ];
+    for (const [type, list] of Object.entries(explain.outgoingByType)) {
+      for (const r of list) {
+        items.push({ name: r.name, kind: edgeTypeLabel(type) });
+      }
+    }
+    if (items.length === 0) {
       lines.push(
         'No hay relaciones conocidas en el grafo; revise el propio componente y su documentación.',
       );
     } else {
-      lines.push(
-        'Revise los llamadores, importadores y dependencias listadas si cambia el comportamiento o la interfaz.',
-      );
+      const seen = new Set<string>();
+      for (const item of items) {
+        const key = `${item.name}|${item.kind}`;
+        if (seen.has(key)) continue;
+        seen.add(key);
+        lines.push(
+          `- ${item.name} (${item.kind}): revisar ante cambios de comportamiento o interfaz.`,
+        );
+      }
     }
   }
 
   if (report.inferred?.consequences?.length) {
     for (const c of report.inferred.consequences) {
-      lines.push(`- Hipótesis: ${c.text}`);
+      lines.push(`- Hipótesis de impacto: ${c.text}`);
     }
   }
 

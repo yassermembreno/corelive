@@ -17,6 +17,7 @@ export type MergeResult =
       contextVersion: number;
       acceptedFindingIds: string[];
       rejectedReasons: string[];
+      rebased: boolean;
     }
   | {
       ok: false;
@@ -27,7 +28,8 @@ export type MergeResult =
         | 'OBSERVED_FACTS_MUTATION'
         | 'INVALID_EVIDENCE'
         | 'DUPLICATE'
-        | 'CONTRADICTION';
+        | 'CONTRADICTION'
+        | 'REJECTED_REPLAY';
     };
 
 function relationKey(f: RelationFinding): string {
@@ -46,7 +48,6 @@ function isContradiction(
   a: RelationFinding,
   b: RelationFinding,
 ): boolean {
-  // Same endpoints, opposite direction, same predicate → contradiction.
   return (
     a.predicate === b.predicate &&
     a.subjectId === b.objectId &&
@@ -95,6 +96,72 @@ function allEvidenceIdsValid(
 }
 
 /**
+ * Determine whether a stale contribution can be rebased onto the current tip.
+ * Compatible = append-only findings that do not collide with keys accepted
+ * since basedOnVersion and do not revise findings that changed.
+ */
+function canRebase(
+  contribution: AgentContribution,
+  data: SharedReasoningContext['getMutable'] extends () => infer D ? D : never,
+): { ok: true } | { ok: false; reason: string } {
+  const tip = data.contextVersion;
+  if (contribution.basedOnVersion > tip) {
+    return {
+      ok: false,
+      reason: `basedOnVersion ${contribution.basedOnVersion} is ahead of tip ${tip}`,
+    };
+  }
+  if (contribution.basedOnVersion === tip) {
+    return { ok: true };
+  }
+
+  const activeKeys = new Set<string>();
+  const rejectedKeys = new Set<string>();
+  const findingById = new Map<string, LedgerEntry>();
+
+  for (const entry of [...data.claims, ...data.hypotheses]) {
+    findingById.set(entry.findingId, entry);
+    const key = findingDedupeKey(entry.finding);
+    if (entry.status === 'Rejected') {
+      rejectedKeys.add(key);
+      continue;
+    }
+    activeKeys.add(key);
+  }
+
+  for (const finding of contribution.findings) {
+    const key = findingDedupeKey(finding);
+    if (rejectedKeys.has(key) && !finding.revisesId) {
+      return {
+        ok: false,
+        reason: `Rejected finding cannot reappear without revisesId: ${key.replace(/\0/g, ' ')}`,
+      };
+    }
+    if (finding.revisesId) {
+      const prior = findingById.get(finding.revisesId);
+      if (!prior) {
+        return {
+          ok: false,
+          reason: `revisesId ${finding.revisesId} no longer exists at tip`,
+        };
+      }
+      const changedSince =
+        prior.history.some((h) => h.atVersion > contribution.basedOnVersion) ||
+        prior.status === 'Accepted' ||
+        prior.status === 'Rejected';
+      if (changedSince && prior.status !== 'RevisionRequested') {
+        return {
+          ok: false,
+          reason: `Target finding ${finding.revisesId} changed since version ${contribution.basedOnVersion}`,
+        };
+      }
+    }
+  }
+
+  return { ok: true };
+}
+
+/**
  * Serializes contribution integration. Specialists never call this directly
  * with a mutable context — the supervisor owns the merge queue.
  */
@@ -127,18 +194,33 @@ export class ContributionMerger {
       };
     }
 
-    if (contribution.basedOnVersion !== data.contextVersion) {
-      return {
-        ok: false,
-        reason: `basedOnVersion ${contribution.basedOnVersion} != contextVersion ${data.contextVersion}`,
-        code: 'VERSION_CONFLICT',
+    const originalBasedOnVersion =
+      contribution.originalBasedOnVersion ?? contribution.basedOnVersion;
+    let working: AgentContribution = {
+      ...contribution,
+      originalBasedOnVersion,
+    };
+
+    if (working.basedOnVersion !== data.contextVersion) {
+      const rebase = canRebase(working, data);
+      if (!rebase.ok) {
+        return {
+          ok: false,
+          reason: rebase.reason,
+          code: 'VERSION_CONFLICT',
+        };
+      }
+      working = {
+        ...working,
+        rebasedFromVersion: working.basedOnVersion,
+        basedOnVersion: data.contextVersion,
       };
     }
 
     // Contributions must never carry a replacement for observedFacts.
     if (
-      'observedFacts' in (contribution as object) &&
-      (contribution as { observedFacts?: unknown }).observedFacts !== undefined
+      'observedFacts' in (working as object) &&
+      (working as { observedFacts?: unknown }).observedFacts !== undefined
     ) {
       return {
         ok: false,
@@ -147,10 +229,7 @@ export class ContributionMerger {
       };
     }
 
-    const badEvidence = allEvidenceIdsValid(
-      contribution,
-      data.evidenceRegistry,
-    );
+    const badEvidence = allEvidenceIdsValid(working, data.evidenceRegistry);
     if (badEvidence) {
       return {
         ok: false,
@@ -160,14 +239,20 @@ export class ContributionMerger {
     }
 
     const existingKeys = new Set<string>();
+    const rejectedKeys = new Set<string>();
     for (const entry of [...data.claims, ...data.hypotheses]) {
-      if (
-        entry.status === 'Rejected' ||
-        entry.status === 'RevisionRequested'
-      ) {
+      const key = findingDedupeKey(entry.finding);
+      if (entry.status === 'Rejected') {
+        rejectedKeys.add(key);
         continue;
       }
-      existingKeys.add(findingDedupeKey(entry.finding));
+      // RevisionRequested stays blocked from silent re-proposal of same text;
+      // only revisesId path may replace it.
+      if (entry.status === 'RevisionRequested') {
+        existingKeys.add(key);
+        continue;
+      }
+      existingKeys.add(key);
     }
 
     const existingRelations = data.claims
@@ -182,10 +267,20 @@ export class ContributionMerger {
     const rejectedReasons: string[] = [];
     const newClaimEntries: LedgerEntry[] = [];
     const newHypoEntries: LedgerEntry[] = [];
+    const rebased = working.rebasedFromVersion !== undefined;
 
-    for (const finding of contribution.findings) {
+    for (const finding of working.findings) {
       const key = findingDedupeKey(finding);
-      if (existingKeys.has(key)) {
+
+      if (rejectedKeys.has(key) && !finding.revisesId) {
+        return {
+          ok: false,
+          reason: `Rejected finding cannot reappear as accepted via duplicate merge: ${key.replace(/\0/g, ' ')}`,
+          code: 'REJECTED_REPLAY',
+        };
+      }
+
+      if (existingKeys.has(key) && !finding.revisesId) {
         rejectedReasons.push(`Duplicate finding: ${key.replace(/\0/g, ' ')}`);
         continue;
       }
@@ -200,8 +295,7 @@ export class ContributionMerger {
             };
           }
         }
-        // Also check against findings in this contribution.
-        for (const peer of contribution.findings) {
+        for (const peer of working.findings) {
           if (
             peer.kind === 'relation' &&
             peer.id !== finding.id &&
@@ -225,25 +319,15 @@ export class ContributionMerger {
           entry = markRevised(
             prior,
             finding,
-            contribution.contributionId,
-            contribution.specialistId,
+            working.contributionId,
+            working.specialistId,
             data.contextVersion,
           );
-          // Prior stays in ledger with history; replace slot with revised entry.
-          if (prior.finding.kind === 'relation') {
-            const idx = data.claims.findIndex(
-              (c) => c.findingId === prior.findingId,
-            );
-            if (idx >= 0) {
-              // Keep prior as Rejected-for-audit? Spec: keep history, do not overwrite.
-              // We append revised as new and leave prior with its RevisionRequested status.
-            }
-          }
         } else {
           entry = createLedgerEntry({
             finding,
-            specialistId: contribution.specialistId,
-            contributionId: contribution.contributionId,
+            specialistId: working.specialistId,
+            contributionId: working.contributionId,
             atVersion: data.contextVersion,
             revisionOf: finding.revisesId,
           });
@@ -251,8 +335,8 @@ export class ContributionMerger {
       } else {
         entry = createLedgerEntry({
           finding,
-          specialistId: contribution.specialistId,
-          contributionId: contribution.contributionId,
+          specialistId: working.specialistId,
+          contributionId: working.contributionId,
           atVersion: data.contextVersion,
         });
       }
@@ -267,14 +351,18 @@ export class ContributionMerger {
       acceptedFindingIds.push(finding.id);
     }
 
+    const stamped: AgentContribution = {
+      ...working,
+      mergedAtVersion: data.contextVersion + 1,
+    };
+
     data.claims.push(...newClaimEntries);
     data.hypotheses.push(...newHypoEntries);
-    data.openQuestions.push(...contribution.openQuestions);
-    data.contributions.push(contribution);
-    data.executionState.budget.modelCallsUsed +=
-      contribution.execution.modelCalls;
+    data.openQuestions.push(...stamped.openQuestions);
+    data.contributions.push(stamped);
+    data.executionState.budget.modelCallsUsed += stamped.execution.modelCalls;
     data.executionState.budget.estimatedTokensUsed +=
-      contribution.execution.estimatedTokens;
+      stamped.execution.estimatedTokens;
 
     const newVersion = context.bumpVersion();
     return {
@@ -282,6 +370,7 @@ export class ContributionMerger {
       contextVersion: newVersion,
       acceptedFindingIds,
       rejectedReasons,
+      rebased,
     };
   }
 }

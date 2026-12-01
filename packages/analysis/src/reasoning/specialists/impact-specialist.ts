@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AnalysisLogger } from '../../logging.js';
 import {
   LanguageModelError,
   LanguageModelTimeoutError,
@@ -20,7 +19,10 @@ import type {
   ReadonlySharedReasoningContext,
 } from '../types.js';
 import { estimateTokensFromText } from '../types.js';
-import { publishableEntries } from '../reasoning-ledger.js';
+import {
+  isExcerptEcho,
+  isTrivialHypothesisText,
+} from './hypothesis-quality.js';
 
 const PROMPT_VERSION = 'v1';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -32,19 +34,17 @@ function loadPrompt(name: string): string {
 
 /**
  * Impact specialist — consequence hypotheses only.
- * Requires accepted dependency (and preferably code) findings.
+ * Consumes provisional (Proposed/Revised) structural and functional findings.
  * Never asserts production failures from graph reachability alone.
+ * Completion logging is owned by ReasoningSupervisor.
  */
 export class ImpactSpecialist implements Specialist {
   readonly id = 'impact';
   readonly capabilities = ['impact'] as const;
   private readonly system = loadPrompt('system.md');
-  private readonly impactPrompt = loadPrompt('impact.md');
+  private readonly impactPrompt = loadPrompt('impact-specialist.md');
 
-  constructor(
-    private readonly model: LanguageModel | null,
-    private readonly logger?: AnalysisLogger,
-  ) {}
+  constructor(private readonly model: LanguageModel | null) {}
 
   canHandle(
     request: SpecialistTask,
@@ -59,11 +59,18 @@ export class ImpactSpecialist implements Specialist {
     ) {
       return false;
     }
-    const acceptedDeps = publishableEntries(context.claims).length > 0;
+    const provisionalDeps = context.claims.some(
+      (c) =>
+        c.finding.kind === 'relation' &&
+        (c.status === 'Proposed' ||
+          c.status === 'Revised' ||
+          c.status === 'Accepted' ||
+          c.status === 'UnderReview'),
+    );
     const depRan = context.executionState.specialists.some(
       (s) => s.specialistId === 'dependency' && s.status === 'completed',
     );
-    return acceptedDeps || depRan;
+    return provisionalDeps || depRan;
   }
 
   async execute(
@@ -79,13 +86,26 @@ export class ImpactSpecialist implements Specialist {
       return this.empty(context, started, 'error', 'Missing analysisSeed');
     }
 
-    const accepted = publishableEntries([
-      ...context.claims,
-      ...context.hypotheses,
-    ]);
+    const provisional = [...context.claims, ...context.hypotheses].filter(
+      (e) =>
+        e.status === 'Proposed' ||
+        e.status === 'Revised' ||
+        e.status === 'Accepted' ||
+        e.status === 'UnderReview',
+    );
+
+    const priorText =
+      task.kind === 'revise_finding' && task.targetFindingId
+        ? context.hypotheses.find((h) => h.findingId === task.targetFindingId)
+        : undefined;
+    const priorSnippet =
+      priorText?.finding.kind === 'hypothesis'
+        ? `\nTexto previo rechazado (no lo repitas igual):\n${priorText.finding.text}`
+        : '';
+
     const feedbackBlock =
       task.kind === 'revise_finding' && task.feedback
-        ? `\n\nReviewer feedback:\n${task.feedback}`
+        ? `\n\nFeedback del revisor:\n${task.feedback}${priorSnippet}`
         : '';
 
     const userPrompt = [
@@ -94,9 +114,9 @@ export class ImpactSpecialist implements Specialist {
       'Authorized context JSON:',
       JSON.stringify(seed.promptPayload),
       '',
-      'Accepted findings from prior specialists:',
+      'Hallazgos provisionales o aceptados de especialistas previos:',
       JSON.stringify(
-        accepted.map((e) => ({
+        provisional.map((e) => ({
           id: e.findingId,
           finding: e.finding,
           status: e.status,
@@ -110,6 +130,7 @@ export class ImpactSpecialist implements Specialist {
       '- Do NOT claim production failures from graph paths alone.',
       '- Do NOT emit relational claims (claims must be []).',
       '- Cite only authorized evidence ids.',
+      '- Write consequence text in Spanish.',
     ].join('\n');
 
     try {
@@ -126,7 +147,6 @@ export class ImpactSpecialist implements Specialist {
       try {
         raw = parseModelJson(response.text);
       } catch {
-        this.log(context, 'invalid', Date.now() - started);
         return this.empty(
           context,
           started,
@@ -137,13 +157,14 @@ export class ImpactSpecialist implements Specialist {
         );
       }
 
-      const findings = this.consequencesFromRaw(raw, task, seed);
-      this.log(context, 'ok', Date.now() - started);
+      const excerpt = seed.untrustedSource?.content ?? null;
+      const findings = this.consequencesFromRaw(raw, task, seed, excerpt);
       return {
         contributionId: randomUUID(),
         specialistId: this.id,
         snapshotId: context.snapshotId,
         basedOnVersion: context.contextVersion,
+        originalBasedOnVersion: context.contextVersion,
         findings,
         evidenceRefs: [],
         openQuestions: [],
@@ -151,7 +172,7 @@ export class ImpactSpecialist implements Specialist {
           {
             code: 'PATH_NOT_FAILURE',
             message:
-              'Impact hypotheses reflect structural candidates, not confirmed production failures.',
+              'Las hipótesis de impacto reflejan candidatos estructurales, no fallos de producción confirmados.',
           },
         ],
         execution: {
@@ -159,11 +180,11 @@ export class ImpactSpecialist implements Specialist {
           latencyMs: Date.now() - started,
           modelCalls: 1,
           estimatedTokens,
+          message: `promptVersion=${PROMPT_VERSION}`,
         },
       };
     } catch (error) {
       if (error instanceof LanguageModelTimeoutError) {
-        this.log(context, 'timeout', Date.now() - started);
         return this.empty(context, started, 'timeout', error.message, 1);
       }
       const message =
@@ -172,7 +193,6 @@ export class ImpactSpecialist implements Specialist {
           : error instanceof Error
             ? error.message
             : String(error);
-      this.log(context, 'error', Date.now() - started);
       return this.empty(context, started, 'error', message, 1);
     }
   }
@@ -181,6 +201,7 @@ export class ImpactSpecialist implements Specialist {
     raw: unknown,
     task: SpecialistTask,
     seed: NonNullable<ReadonlySharedReasoningContext['analysisSeed']>,
+    excerpt: string | null,
   ): HypothesisFinding[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return [];
     const obj = raw as Record<string, unknown>;
@@ -196,6 +217,9 @@ export class ImpactSpecialist implements Specialist {
       const h = item as Record<string, unknown>;
       const text = typeof h.text === 'string' ? h.text.trim() : '';
       if (!text) return;
+      if (isTrivialHypothesisText(text) || isExcerptEcho(text, excerpt)) {
+        return;
+      }
       const refs = Array.isArray(h.evidenceRefs)
         ? h.evidenceRefs.filter(
             (r): r is string => typeof r === 'string' && allowed.has(r),
@@ -229,6 +253,7 @@ export class ImpactSpecialist implements Specialist {
       specialistId: this.id,
       snapshotId: context.snapshotId,
       basedOnVersion: context.contextVersion,
+      originalBasedOnVersion: context.contextVersion,
       findings: [],
       evidenceRefs: [],
       openQuestions: [],
@@ -241,21 +266,5 @@ export class ImpactSpecialist implements Specialist {
         message,
       },
     };
-  }
-
-  private log(
-    context: ReadonlySharedReasoningContext,
-    result: 'ok' | 'invalid' | 'timeout' | 'skipped' | 'error',
-    latencyMs: number,
-  ): void {
-    this.logger?.log({
-      operation: 'impact',
-      promptVersion: PROMPT_VERSION,
-      latencyMs,
-      result,
-      executionId: context.executionId,
-      specialistId: this.id,
-      contextVersion: context.contextVersion,
-    });
   }
 }

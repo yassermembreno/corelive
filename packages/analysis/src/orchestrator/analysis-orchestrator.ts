@@ -467,13 +467,9 @@ export class AnalysisOrchestrator {
 
     const registry = new SpecialistRegistry();
     registry.register(new DependencySpecialist());
-    registry.register(
-      new CodeSpecialist(this.deps.model ?? null, this.logger),
-    );
+    registry.register(new CodeSpecialist(this.deps.model ?? null));
     if (request.operation === 'impact') {
-      registry.register(
-        new ImpactSpecialist(this.deps.model ?? null, this.logger),
-      );
+      registry.register(new ImpactSpecialist(this.deps.model ?? null));
     }
     registry.register(new EvidenceReviewer());
 

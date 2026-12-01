@@ -36,7 +36,8 @@ export type PlanningResult = {
     | 'no_runnable_tasks'
     | 'budget_exhausted'
     | 'review_rounds_exhausted'
-    | 'complete';
+    | 'complete'
+    | 'pending_review';
 };
 
 export type PlanningStrategy = {
@@ -69,6 +70,8 @@ function taskKindForCapability(cap: Capability): SpecialistTaskKind | null {
   }
 }
 
+void taskKindForCapability;
+
 function feedbackHash(feedback: string | undefined): string {
   if (!feedback) return 'none';
   return createHash('sha256').update(feedback).digest('hex').slice(0, 12);
@@ -86,6 +89,65 @@ export function taskIdempotencyKey(input: {
     String(input.basedOnVersion),
     feedbackHash(input.feedback),
   ].join('::');
+}
+
+function specialistCompleted(
+  context: ReadonlySharedReasoningContext,
+  specialistId: string,
+): boolean {
+  return context.executionState.specialists.some(
+    (s) => s.specialistId === specialistId && s.status === 'completed',
+  );
+}
+
+function specialistFailed(
+  context: ReadonlySharedReasoningContext,
+  specialistId: string,
+): boolean {
+  return context.executionState.specialists.some(
+    (s) => s.specialistId === specialistId && s.status === 'failed',
+  );
+}
+
+function specialistRan(
+  context: ReadonlySharedReasoningContext,
+  specialistId: string,
+): boolean {
+  return context.executionState.specialists.some(
+    (s) =>
+      s.specialistId === specialistId &&
+      (s.status === 'completed' || s.status === 'failed'),
+  );
+}
+
+function pendingReviewEntries(
+  context: ReadonlySharedReasoningContext,
+): boolean {
+  return [...context.claims, ...context.hypotheses].some(
+    (c) =>
+      c.status === 'Proposed' ||
+      c.status === 'Revised' ||
+      c.status === 'UnderReview',
+  );
+}
+
+function findingsNeedReview(context: ReadonlySharedReasoningContext): boolean {
+  if (!pendingReviewEntries(context)) return false;
+  // Any reviewable finding whose proposal/revision happened after the last
+  // completed review requires another pass.
+  return [...context.claims, ...context.hypotheses].some((entry) => {
+    if (
+      entry.status !== 'Proposed' &&
+      entry.status !== 'Revised' &&
+      entry.status !== 'UnderReview'
+    ) {
+      return false;
+    }
+    const introducedAt = entry.history[0]?.atVersion ?? 0;
+    const lastChange =
+      entry.history[entry.history.length - 1]?.atVersion ?? introducedAt;
+    return lastChange > context.reviewedContextVersion;
+  });
 }
 
 /**
@@ -119,29 +181,21 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
     );
 
     const completed = new Set(context.executionState.completedTaskKeys);
-    const specialistsRun = new Set(
-      context.executionState.specialists
-        .filter((s) => s.status === 'completed' || s.status === 'failed')
-        .map((s) => s.specialistId),
-    );
-
     const tasks: SpecialistTask[] = [];
-    const acceptedDeps = publishableEntries(context.claims).length > 0;
-    const acceptedCode =
-      publishableEntries(context.hypotheses).some(
-        (h) =>
-          h.finding.kind === 'hypothesis' &&
-          (h.finding.field === 'behavior' ||
-            h.finding.field === 'responsibility'),
-      ) || context.contributions.some((c) => c.specialistId === 'code');
 
-    // Initial wave: dependency (always deterministic) and code (if model allowed).
+    const depDone = specialistCompleted(context, 'dependency');
+    const depFailed = specialistFailed(context, 'dependency');
+    const depRan = specialistRan(context, 'dependency');
+    const codeDone = specialistCompleted(context, 'code');
+    const codeRan = specialistRan(context, 'code');
+    const impactDone = specialistCompleted(context, 'impact');
+    const impactRan = specialistRan(context, 'impact');
+
+    // Wave 1: dependency (always) and code (if model allowed) in parallel.
     const needsDependency =
-      candidates.includes('dependency') && !specialistsRun.has('dependency');
+      candidates.includes('dependency') && !depRan;
     const needsCode =
-      candidates.includes('code') &&
-      !noModel &&
-      !specialistsRun.has('code');
+      candidates.includes('code') && !noModel && !codeRan;
 
     if (needsDependency) {
       tasks.push({
@@ -161,17 +215,18 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       });
     }
 
-    // Impact only after dependency has completed (and preferably code findings).
-    if (
+    // Wave 2: Impact only after dependency completed successfully.
+    // Failed dependency does not satisfy the gate. Code absence (--no-model)
+    // does not block; a failed code run also does not invent functional results.
+    const impactEligible =
       candidates.includes('impact') &&
       !noModel &&
-      !specialistsRun.has('impact') &&
-      specialistsRun.has('dependency') &&
-      (acceptedCode ||
-        acceptedDeps ||
-        specialistsRun.has('code') ||
-        !candidates.includes('code'))
-    ) {
+      !impactRan &&
+      depDone &&
+      !depFailed &&
+      (codeDone || codeRan || noModel || !candidates.includes('code'));
+
+    if (impactEligible) {
       tasks.push({
         taskId: 'impact-initial',
         kind: 'analyze_impact',
@@ -180,39 +235,31 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       });
     }
 
-    // Evidence review after proposing specialists have contributed.
-    const hasProposals =
-      context.claims.some(
-        (c) =>
-          c.status === 'Proposed' ||
-          c.status === 'Revised' ||
-          c.status === 'UnderReview',
-      ) ||
-      context.hypotheses.some(
-        (c) =>
-          c.status === 'Proposed' ||
-          c.status === 'Revised' ||
-          c.status === 'UnderReview',
-      );
+    // Wave 3: Evidence review only after proposing waves are done and there
+    // are findings introduced after the last reviewedContextVersion.
+    // A failed dependency does not keep Impact "pending" forever.
+    const impactStillPending =
+      candidates.includes('impact') &&
+      !noModel &&
+      !impactRan &&
+      !depFailed &&
+      (needsDependency || depDone || impactEligible);
 
-    const reviewAlreadyDone = specialistsRun.has('evidence-reviewer');
-    if (
+    const needsReview =
       candidates.includes('evidence_review') &&
-      hasProposals &&
-      !reviewAlreadyDone &&
-      (specialistsRun.has('dependency') ||
-        specialistsRun.has('code') ||
-        specialistsRun.has('impact') ||
-        (!needsDependency && !needsCode))
-    ) {
-      const deps: string[] = [];
-      if (needsDependency) deps.push('dep-initial');
-      if (needsCode) deps.push('code-initial');
+      findingsNeedReview(context) &&
+      !needsDependency &&
+      !needsCode &&
+      !impactEligible &&
+      !impactStillPending &&
+      (depDone || codeDone || impactDone || depFailed || codeRan);
+
+    if (needsReview) {
       tasks.push({
-        taskId: 'review-initial',
+        taskId: `review-v${context.contextVersion}`,
         kind: 'review_evidence',
         requiredCapabilities: ['evidence_review'],
-        dependsOn: deps,
+        dependsOn: [],
       });
     }
 
@@ -235,7 +282,6 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       if (completed.has(key)) {
         continue;
       }
-      // Only one revision task per finding id in this plan.
       if (tasks.some((t) => t.targetFindingId === entry.findingId)) {
         continue;
       }
@@ -255,9 +301,7 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       });
     }
 
-    // Filter tasks already completed by idempotency (initial tasks).
     const filtered = tasks.filter((t) => {
-      // For initial tasks, skip if specialist already ran that taskId.
       const already = context.executionState.specialists.some(
         (s) =>
           s.taskId === t.taskId &&
@@ -275,6 +319,13 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
           tasks: [],
           done: true,
           reason: 'review_rounds_exhausted',
+        };
+      }
+      if (findingsNeedReview(context)) {
+        return {
+          tasks: [],
+          done: true,
+          reason: 'pending_review',
         };
       }
       const hasAccepted =

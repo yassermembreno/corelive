@@ -41,6 +41,37 @@ function freezeObserved(facts: ObservedFactsSeed): ObservedFactsSeed {
   };
 }
 
+function deepFreeze<T>(value: T): T {
+  if (value === null || value === undefined) return value;
+  if (typeof value !== 'object') return value;
+  if (Object.isFrozen(value)) return value;
+
+  if (Array.isArray(value)) {
+    for (const item of value) deepFreeze(item);
+    return Object.freeze(value) as T;
+  }
+
+  for (const key of Object.keys(value as object)) {
+    deepFreeze((value as Record<string, unknown>)[key]);
+  }
+  return Object.freeze(value);
+}
+
+function readonlyMap<K, V>(source: Map<K, V>): ReadonlyMap<K, V> {
+  const snapshot = new Map(source);
+  return new Proxy(snapshot, {
+    get(target, prop, receiver) {
+      if (prop === 'set' || prop === 'delete' || prop === 'clear') {
+        return () => {
+          throw new TypeError('evidenceRegistry view is read-only');
+        };
+      }
+      const value = Reflect.get(target, prop, receiver);
+      return typeof value === 'function' ? value.bind(target) : value;
+    },
+  }) as ReadonlyMap<K, V>;
+}
+
 /**
  * Mutable shared reasoning context for one analysis execution.
  * Specialists never hold this object — only Readonly views.
@@ -84,6 +115,7 @@ export class SharedReasoningContext {
       executionId: input.executionId,
       snapshotId: input.snapshotId,
       contextVersion: 0,
+      reviewedContextVersion: -1,
       observedFacts: freezeObserved(input.observedFacts),
       analysisSeed: input.analysisSeed
         ? structuredClone(input.analysisSeed)
@@ -113,6 +145,10 @@ export class SharedReasoningContext {
     return this.data.contextVersion;
   }
 
+  get reviewedContextVersion(): number {
+    return this.data.reviewedContextVersion;
+  }
+
   /** Internal mutable access for ContributionMerger / ledger only. */
   getMutable(): SharedReasoningContextData {
     return this.data;
@@ -123,6 +159,10 @@ export class SharedReasoningContext {
     const view = this.freezeView();
     this.versionSnapshots.set(this.data.contextVersion, view);
     return this.data.contextVersion;
+  }
+
+  markReviewed(atVersion: number): void {
+    this.data.reviewedContextVersion = atVersion;
   }
 
   /**
@@ -144,34 +184,62 @@ export class SharedReasoningContext {
 
   private freezeView(): ReadonlySharedReasoningContext {
     const d = this.data;
-    return Object.freeze({
+    const cloned = {
       executionId: d.executionId,
       snapshotId: d.snapshotId,
       contextVersion: d.contextVersion,
+      reviewedContextVersion: d.reviewedContextVersion,
       observedFacts: freezeObserved(d.observedFacts),
       analysisSeed: d.analysisSeed
         ? (structuredClone(d.analysisSeed) as AnalysisSeed)
         : null,
-      evidenceRegistry: new Map(d.evidenceRegistry),
+      evidenceRegistry: readonlyMap(d.evidenceRegistry),
       claims: d.claims.map((c) => ({
         ...c,
         history: c.history.map((h) => ({ ...h })),
-        finding: { ...c.finding },
+        finding: {
+          ...c.finding,
+          evidenceRefs: [...c.finding.evidenceRefs],
+          provenance: c.finding.provenance?.map((p) => ({ ...p })),
+        },
       })),
       hypotheses: d.hypotheses.map((h) => ({
         ...h,
         history: h.history.map((x) => ({ ...x })),
-        finding: { ...h.finding },
+        finding: {
+          ...h.finding,
+          evidenceRefs: [...h.finding.evidenceRefs],
+          provenance: h.finding.provenance?.map((p) => ({ ...p })),
+        },
       })),
-      openQuestions: d.openQuestions.map((q) => ({ ...q })),
-      contributions: [...d.contributions],
+      openQuestions: d.openQuestions.map((q) => ({
+        ...q,
+        relatedFindingIds: [...q.relatedFindingIds],
+      })),
+      contributions: d.contributions.map((c) => ({
+        ...c,
+        findings: c.findings.map((f) => ({
+          ...f,
+          evidenceRefs: [...f.evidenceRefs],
+          provenance: f.provenance?.map((p) => ({ ...p })),
+        })),
+        evidenceRefs: c.evidenceRefs.map((r) => ({ ...r })),
+        openQuestions: c.openQuestions.map((q) => ({
+          ...q,
+          relatedFindingIds: [...q.relatedFindingIds],
+        })),
+        limitations: c.limitations.map((l) => ({ ...l })),
+        execution: { ...c.execution },
+      })),
       executionState: {
         specialists: d.executionState.specialists.map((s) => ({ ...s })),
         completedTaskKeys: [...d.executionState.completedTaskKeys],
         budget: { ...d.executionState.budget },
         finishReason: d.executionState.finishReason,
       },
-    });
+    };
+
+    return deepFreeze(cloned) as ReadonlySharedReasoningContext;
   }
 }
 

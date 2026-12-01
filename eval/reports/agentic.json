@@ -1,8 +1,8 @@
 {
   "suite": "agentic",
   "status": "passed",
-  "generatedAt": "2026-12-01T16:38:51.124Z",
-  "latencyMs": 5541.373875,
+  "generatedAt": "2026-12-01T19:06:59.116Z",
+  "latencyMs": 5509.241916,
   "metrics": {
     "jsonValid": true,
     "claimFidelity": true,
@@ -13,14 +13,14 @@
       "note": "Limited free-text signals; not a guarantee of narrative fidelity."
     },
     "evidenceCoverage": {
-      "hypothesisCount": 2,
-      "withEvidence": 2,
+      "hypothesisCount": 3,
+      "withEvidence": 3,
       "ratio": 1
     },
     "refsAuthorized": true,
     "modelUsed": true,
     "inferredPresent": true,
-    "claimCount": 1,
+    "claimCount": 4,
     "unsupportedClaims": [],
     "rubric": {
       "concise": true,
@@ -191,29 +191,59 @@
     "inferred": {
       "claims": [
         {
+          "subjectId": "n_a",
+          "predicate": "CONTAINS",
+          "objectId": "n_c",
+          "evidenceRefs": [
+            "ev_e_ac_contains"
+          ]
+        },
+        {
+          "subjectId": "n_a",
+          "predicate": "IMPORTS",
+          "objectId": "n_c",
+          "evidenceRefs": [
+            "ev_e_ac_imp"
+          ]
+        },
+        {
           "subjectId": "n_b",
           "predicate": "CALLS",
           "objectId": "n_c",
           "evidenceRefs": [
             "ev_e_bc"
           ]
+        },
+        {
+          "subjectId": "n_alone",
+          "predicate": "REFERENCES",
+          "objectId": "n_c",
+          "evidenceRefs": [
+            "ev_e_ref"
+          ]
         }
       ],
       "responsibility": {
         "kind": "hypothesis",
-        "text": "beta calls gamma",
-        "evidenceRefs": [
-          "e_bc"
-        ]
-      },
-      "participation": {
-        "kind": "hypothesis",
-        "text": "beta CALLS gamma",
+        "text": "La función gamma invoca a la función beta.",
         "evidenceRefs": [
           "ev_e_bc"
         ]
       },
-      "behavior": null,
+      "participation": {
+        "kind": "hypothesis",
+        "text": "La función gamma se llama a la función beta.",
+        "evidenceRefs": [
+          "ev_e_bc"
+        ]
+      },
+      "behavior": {
+        "kind": "hypothesis",
+        "text": "La función gamma devuelve una cadena resultante del llamado a la función beta.",
+        "evidenceRefs": [
+          "ev_n_c"
+        ]
+      },
       "motivation": null,
       "consequences": []
     },
@@ -234,7 +264,7 @@
     "meta": {
       "modelUsed": true,
       "promptVersion": "v1",
-      "latencyMs": 3780
+      "latencyMs": 3527
     }
   }
 }

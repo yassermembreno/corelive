@@ -73,6 +73,13 @@ export {
 } from './specialists/evidence-reviewer.js';
 export { ImpactSpecialist } from './specialists/impact-specialist.js';
 export {
+  DeterministicSemanticReviewer,
+  isExcerptEcho,
+  isTrivialHypothesisText,
+  type SemanticHypothesisReviewer,
+  type SemanticReviewDecision,
+} from './specialists/hypothesis-quality.js';
+export {
   adaptContextToInferred,
   type AdaptReportResult,
   type ReasoningAuditSummary,

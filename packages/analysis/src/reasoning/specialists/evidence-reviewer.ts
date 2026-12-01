@@ -22,6 +22,10 @@ import type {
   RelationFinding,
 } from '../types.js';
 import { relationFindingToClaim } from '../types.js';
+import {
+  DeterministicSemanticReviewer,
+  type SemanticHypothesisReviewer,
+} from './hypothesis-quality.js';
 
 /**
  * Deterministic evidence reviewer. Never certifies facts via a second LLM.
@@ -30,6 +34,11 @@ import { relationFindingToClaim } from '../types.js';
 export class EvidenceReviewer implements Specialist {
   readonly id = 'evidence-reviewer';
   readonly capabilities = ['evidence_review'] as const;
+  private readonly semantic: SemanticHypothesisReviewer;
+
+  constructor(semantic?: SemanticHypothesisReviewer) {
+    this.semantic = semantic ?? new DeterministicSemanticReviewer();
+  }
 
   canHandle(
     request: SpecialistTask,
@@ -102,19 +111,22 @@ export class EvidenceReviewer implements Specialist {
         e.status === 'UnderReview',
     );
 
+    const peerTexts = reviewable
+      .filter((e) => e.finding.kind === 'hypothesis')
+      .map((e) => (e.finding.kind === 'hypothesis' ? e.finding.text : ''));
+
     for (const entry of reviewable) {
       if (entry.finding.kind === 'relation') {
         decisions.push(
-          this.reviewRelation(entry, relations, authorized),
+          this.reviewRelation(entry, relations, authorized, context),
         );
       } else {
-        decisions.push(this.reviewHypothesis(entry, authorized, seed));
+        decisions.push(
+          await this.reviewHypothesis(entry, authorized, seed, peerTexts),
+        );
       }
     }
 
-    // Reviewer contributions carry no new findings — decisions are applied
-    // by the supervisor via applyReviewToContext. We encode decisions in
-    // openQuestions/limitations for audit and return structured metadata.
     return {
       contributionId: randomUUID(),
       specialistId: this.id,
@@ -150,6 +162,7 @@ export class EvidenceReviewer implements Specialist {
     entry: LedgerEntry,
     relations: AuthorizedRelation[],
     authorized: AuthorizedIds,
+    context: ReadonlySharedReasoningContext,
   ): {
     findingId: string;
     status: 'Accepted' | 'RevisionRequested' | 'Rejected';
@@ -164,7 +177,6 @@ export class EvidenceReviewer implements Specialist {
     );
     if (!check.ok) {
       const reason = check.failures[0]?.message ?? 'Claim failed graph validation';
-      // Unsupported → Rejected; fixable evidence issues → RevisionRequested
       const fixable = check.failures.some(
         (f) =>
           f.key.startsWith('missing_evidence:') ||
@@ -177,6 +189,51 @@ export class EvidenceReviewer implements Specialist {
         reason,
       };
     }
+
+    // Provenance must reference the matching edge when present.
+    for (const p of finding.provenance ?? []) {
+      if (p.edgeId) {
+        const match = relations.find((r) => r.edgeId === p.edgeId);
+        if (!match) {
+          return {
+            findingId: entry.findingId,
+            status: 'Rejected',
+            reason: `Provenance edgeId ${p.edgeId} is not authorized`,
+          };
+        }
+        if (
+          match.sourceId !== finding.subjectId ||
+          match.targetId !== finding.objectId ||
+          match.type !== finding.predicate
+        ) {
+          return {
+            findingId: entry.findingId,
+            status: 'Rejected',
+            reason:
+              'Provenance edge direction/predicate does not match the claim',
+          };
+        }
+      }
+      if (
+        p.startLine != null &&
+        p.endLine != null &&
+        p.endLine < p.startLine
+      ) {
+        return {
+          findingId: entry.findingId,
+          status: 'RevisionRequested',
+          reason: 'Invalid code range: endLine < startLine',
+        };
+      }
+      if (p.evidenceId && !context.evidenceRegistry.has(p.evidenceId)) {
+        return {
+          findingId: entry.findingId,
+          status: 'Rejected',
+          reason: `Provenance evidenceId ${p.evidenceId} missing from registry`,
+        };
+      }
+    }
+
     return {
       findingId: entry.findingId,
       status: 'Accepted',
@@ -184,21 +241,39 @@ export class EvidenceReviewer implements Specialist {
     };
   }
 
-  private reviewHypothesis(
+  private async reviewHypothesis(
     entry: LedgerEntry,
     authorized: AuthorizedIds,
     seed: ReadonlySharedReasoningContext['analysisSeed'],
-  ): {
+    peerTexts: string[],
+  ): Promise<{
     findingId: string;
     status: 'Accepted' | 'RevisionRequested' | 'Rejected';
     reason: string;
-  } {
+  }> {
     const finding = entry.finding;
     if (finding.kind !== 'hypothesis') {
       return {
         findingId: entry.findingId,
         status: 'Rejected',
         reason: 'Expected hypothesis finding',
+      };
+    }
+
+    // Level 1 — deterministic schema / authorization.
+    if (!finding.text.trim()) {
+      return {
+        findingId: entry.findingId,
+        status: 'Rejected',
+        reason: 'Hypothesis text is empty',
+      };
+    }
+
+    if (finding.epistemicStatus !== 'hypothesis') {
+      return {
+        findingId: entry.findingId,
+        status: 'Rejected',
+        reason: 'Functional statements must remain epistemic hypotheses',
       };
     }
 
@@ -225,6 +300,45 @@ export class EvidenceReviewer implements Specialist {
       }
     }
 
+    for (const p of finding.provenance ?? []) {
+      if (
+        p.startLine != null &&
+        p.endLine != null &&
+        p.endLine < p.startLine
+      ) {
+        return {
+          findingId: entry.findingId,
+          status: 'RevisionRequested',
+          reason: 'Invalid code range: endLine < startLine',
+        };
+      }
+      if (seed?.untrustedSource) {
+        const src = seed.untrustedSource;
+        if (
+          p.startLine != null &&
+          src.startLine != null &&
+          p.startLine < src.startLine
+        ) {
+          return {
+            findingId: entry.findingId,
+            status: 'RevisionRequested',
+            reason: 'Provenance startLine is outside the verified excerpt',
+          };
+        }
+        if (
+          p.endLine != null &&
+          src.endLine != null &&
+          p.endLine > src.endLine
+        ) {
+          return {
+            findingId: entry.findingId,
+            status: 'RevisionRequested',
+            reason: 'Provenance endLine is outside the verified excerpt',
+          };
+        }
+      }
+    }
+
     if (finding.field === 'motivation' && seed?.rationale === null) {
       return {
         findingId: entry.findingId,
@@ -233,13 +347,39 @@ export class EvidenceReviewer implements Specialist {
       };
     }
 
-    // Functional statements remain hypotheses — accepted as publishable
-    // hypotheses, never promoted to observed facts.
+    // Structural language that invents CALLS from IMPORTS.
+    const lower = finding.text.toLowerCase();
+    const importAsCall =
+      (lower.includes('llama') || lower.includes('calls ') || lower.includes('call ')) &&
+      (lower.includes('import') || lower.includes('importa'));
+    if (importAsCall && finding.field === 'participation') {
+      const hasCalls = (seed?.authorizedRelations ?? []).some(
+        (r) => r.type === 'CALLS',
+      );
+      if (!hasCalls) {
+        return {
+          findingId: entry.findingId,
+          status: 'RevisionRequested',
+          reason:
+            'No confunda IMPORTS con CALLS: no hay aristas CALLS autorizadas para esa afirmación.',
+        };
+      }
+    }
+
+    // Level 2 — semantic quality (optional LLM behind the interface).
+    const excerpt = seed?.untrustedSource?.content ?? null;
+    const peers = peerTexts.filter((t) => t !== finding.text);
+    const semantic = await this.semantic.review({
+      text: finding.text,
+      field: finding.field,
+      excerpt,
+      peerTexts: peers,
+    });
+
     return {
       findingId: entry.findingId,
-      status: 'Accepted',
-      reason:
-        'Hypothesis has authorized evidence refs (remains epistemic hypothesis)',
+      status: semantic.status,
+      reason: semantic.reason,
     };
   }
 }

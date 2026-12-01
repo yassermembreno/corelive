@@ -283,6 +283,19 @@ describe('presentReport', () => {
     );
     expect(text).toContain('Interpretación (hipótesis):');
     expect(text).toContain('Coordina validación');
+    expect(text).not.toContain('Hipótesis de responsabilidad:');
+    const responsibilityMentions = text.split('Coordina validación').length - 1;
+    expect(responsibilityMentions).toBe(1);
+  });
+
+  it('lists concrete review candidates instead of a generic recommendation', () => {
+    const text = presentReport(baseReport());
+    expect(text).toContain('Qué conviene revisar:');
+    expect(text).toMatch(/beta \(llamada\)/);
+    expect(text).toMatch(/alpha \(importación\)/);
+    expect(text).not.toContain(
+      'Los módulos anteriores podrían requerir revisión si cambia la interfaz',
+    );
   });
 });
 

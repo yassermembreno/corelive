@@ -79,6 +79,12 @@ export type AgentContribution = {
   specialistId: string;
   snapshotId: string;
   basedOnVersion: number;
+  /** Version originally read by the specialist before any rebase. */
+  originalBasedOnVersion?: number;
+  /** Version the contribution was rebased from when merging onto a newer tip. */
+  rebasedFromVersion?: number;
+  /** Version assigned at successful merge time. */
+  mergedAtVersion?: number;
   findings: ProposedFinding[];
   evidenceRefs: EvidenceRef[];
   openQuestions: OpenQuestion[];
@@ -183,13 +189,20 @@ export type ExecutionState = {
     | 'budget_exhausted'
     | 'timeout'
     | 'review_rounds_exhausted'
-    | 'query_no_specialists';
+    | 'query_no_specialists'
+    | 'pending_review';
 };
 
 export type SharedReasoningContextData = {
   executionId: string;
   snapshotId: string;
   contextVersion: number;
+  /**
+   * Highest contextVersion whose Proposed/Revised/UnderReview findings were
+   * reviewed. -1 means no review has occurred yet. New findings after this
+   * version require another review pass.
+   */
+  reviewedContextVersion: number;
   observedFacts: ObservedFactsSeed;
   analysisSeed: AnalysisSeed | null;
   evidenceRegistry: Map<string, EvidenceRegistryEntry>;
@@ -205,6 +218,7 @@ export type ReadonlySharedReasoningContext = Readonly<{
   executionId: string;
   snapshotId: string;
   contextVersion: number;
+  reviewedContextVersion: number;
   observedFacts: Readonly<ObservedFactsSeed>;
   analysisSeed: Readonly<AnalysisSeed> | null;
   evidenceRegistry: ReadonlyMap<string, EvidenceRegistryEntry>;

@@ -49,10 +49,17 @@ export {
   ImpactSpecialist,
   EvidenceReviewer,
   DeterministicPlanningStrategy,
+  DeterministicSemanticReviewer,
+  isTrivialHypothesisText,
+  isExcerptEcho,
   adaptContextToInferred,
+  ContributionMerger,
+  publishableEntries,
   type ReasoningAuditSummary,
   type Specialist,
   type PlanningStrategy,
+  type AnalysisSeed,
+  type SemanticHypothesisReviewer,
 } from './reasoning/index.js';
 export { ComponentQueryTool } from './tools/component-query-tool.js';
 export { DependencyTool } from './tools/dependency-tool.js';

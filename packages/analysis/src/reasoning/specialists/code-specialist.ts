@@ -3,7 +3,6 @@ import { readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
-import type { AnalysisLogger } from '../../logging.js';
 import {
   LanguageModelError,
   LanguageModelTimeoutError,
@@ -20,6 +19,10 @@ import type {
   ReadonlySharedReasoningContext,
 } from '../types.js';
 import { estimateTokensFromText } from '../types.js';
+import {
+  isExcerptEcho,
+  isTrivialHypothesisText,
+} from './hypothesis-quality.js';
 
 const PROMPT_VERSION = 'v1';
 const here = dirname(fileURLToPath(import.meta.url));
@@ -32,18 +35,15 @@ function loadPrompt(name: string): string {
 /**
  * Functional code specialist. May only propose hypotheses — never new edges.
  * Does not retry the same prompt without reviewer feedback.
+ * Completion logging is owned by ReasoningSupervisor.
  */
 export class CodeSpecialist implements Specialist {
   readonly id = 'code';
   readonly capabilities = ['code'] as const;
   private readonly system = loadPrompt('system.md');
-  private readonly explainPrompt = loadPrompt('explain.md');
-  private readonly impactPrompt = loadPrompt('impact.md');
+  private readonly codePrompt = loadPrompt('code.md');
 
-  constructor(
-    private readonly model: LanguageModel | null,
-    private readonly logger?: AnalysisLogger,
-  ) {}
+  constructor(private readonly model: LanguageModel | null) {}
 
   canHandle(
     request: SpecialistTask,
@@ -70,15 +70,22 @@ export class CodeSpecialist implements Specialist {
       return this.empty(context, started, 'error', 'Missing analysisSeed');
     }
 
-    const feedbackBlock =
-      task.kind === 'revise_finding' && task.feedback
-        ? `\n\nReviewer feedback (address specifically; do not repeat the prior answer unchanged):\n${task.feedback}`
+    const priorText =
+      task.kind === 'revise_finding' && task.targetFindingId
+        ? context.hypotheses.find((h) => h.findingId === task.targetFindingId)
+        : undefined;
+    const priorSnippet =
+      priorText?.finding.kind === 'hypothesis'
+        ? `\nPrior rejected text (do not repeat unchanged):\n${priorText.finding.text}`
         : '';
 
-    const opPrompt =
-      seed.operation === 'impact' ? this.impactPrompt : this.explainPrompt;
+    const feedbackBlock =
+      task.kind === 'revise_finding' && task.feedback
+        ? `\n\nFeedback del revisor (corrige específicamente; no repitas la respuesta anterior):\n${task.feedback}${priorSnippet}`
+        : '';
+
     const userPrompt = [
-      opPrompt,
+      this.codePrompt,
       '',
       'Authorized context JSON:',
       JSON.stringify(seed.promptPayload),
@@ -89,6 +96,7 @@ export class CodeSpecialist implements Specialist {
       '- Do NOT emit relational claims (claims must be []).',
       '- Cite only authorized evidence ids.',
       '- Keep functional statements as hypotheses.',
+      '- Write hypothesis text in Spanish.',
     ].join('\n');
 
     try {
@@ -105,7 +113,6 @@ export class CodeSpecialist implements Specialist {
       try {
         raw = parseModelJson(response.text);
       } catch {
-        this.log(context, 'invalid', Date.now() - started);
         return this.empty(
           context,
           started,
@@ -116,19 +123,21 @@ export class CodeSpecialist implements Specialist {
         );
       }
 
+      const excerpt = seed.untrustedSource?.content ?? null;
       const findings = this.hypothesesFromRaw(
         raw,
         task,
         seed.authorizedIds.evidenceIds,
         seed.authorizedIds.nodeIds,
+        excerpt,
       );
 
-      this.log(context, 'ok', Date.now() - started);
       return {
         contributionId: randomUUID(),
         specialistId: this.id,
         snapshotId: context.snapshotId,
         basedOnVersion: context.contextVersion,
+        originalBasedOnVersion: context.contextVersion,
         findings,
         evidenceRefs: [],
         openQuestions: [],
@@ -146,11 +155,11 @@ export class CodeSpecialist implements Specialist {
           latencyMs: Date.now() - started,
           modelCalls: 1,
           estimatedTokens,
+          message: `promptVersion=${PROMPT_VERSION}`,
         },
       };
     } catch (error) {
       if (error instanceof LanguageModelTimeoutError) {
-        this.log(context, 'timeout', Date.now() - started);
         return this.empty(context, started, 'timeout', error.message, 1);
       }
       const message =
@@ -159,7 +168,6 @@ export class CodeSpecialist implements Specialist {
           : error instanceof Error
             ? error.message
             : String(error);
-      this.log(context, 'error', Date.now() - started);
       return this.empty(context, started, 'error', message, 1);
     }
   }
@@ -169,7 +177,8 @@ export class CodeSpecialist implements Specialist {
     task: SpecialistTask,
     evidenceIds: string[],
     nodeIds: string[],
-    ): HypothesisFinding[] {
+    excerpt: string | null,
+  ): HypothesisFinding[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return [];
     }
@@ -186,6 +195,9 @@ export class CodeSpecialist implements Specialist {
       const h = value as Record<string, unknown>;
       const text = typeof h.text === 'string' ? h.text.trim() : '';
       if (!text) return;
+      if (isTrivialHypothesisText(text) || isExcerptEcho(text, excerpt)) {
+        return;
+      }
       const refs = Array.isArray(h.evidenceRefs)
         ? h.evidenceRefs.filter(
             (r): r is string => typeof r === 'string' && allowed.has(r),
@@ -207,16 +219,9 @@ export class CodeSpecialist implements Specialist {
     takeHypo('responsibility', obj.responsibility, 'responsibility');
     takeHypo('participation', obj.participation, 'participation');
     takeHypo('behavior', obj.behavior, 'behavior');
-    // motivation only if present and will be validated later against rationale
     takeHypo('motivation', obj.motivation, 'motivation');
 
-    if (Array.isArray(obj.consequences)) {
-      obj.consequences.forEach((c, i) => {
-        takeHypo('consequence', c, `consequence-${i}`);
-      });
-    }
-
-    // Explicitly ignore claims — code specialist cannot invent edges.
+    // Code specialist ignores consequences and claims.
     return findings;
   }
 
@@ -233,6 +238,7 @@ export class CodeSpecialist implements Specialist {
       specialistId: this.id,
       snapshotId: context.snapshotId,
       basedOnVersion: context.contextVersion,
+      originalBasedOnVersion: context.contextVersion,
       findings: [],
       evidenceRefs: [],
       openQuestions: [],
@@ -245,21 +251,5 @@ export class CodeSpecialist implements Specialist {
         message,
       },
     };
-  }
-
-  private log(
-    context: ReadonlySharedReasoningContext,
-    result: 'ok' | 'invalid' | 'timeout' | 'skipped' | 'error',
-    latencyMs: number,
-  ): void {
-    this.logger?.log({
-      operation: context.analysisSeed?.operation ?? 'explain',
-      promptVersion: PROMPT_VERSION,
-      latencyMs,
-      result,
-      executionId: context.executionId,
-      specialistId: this.id,
-      contextVersion: context.contextVersion,
-    });
   }
 }

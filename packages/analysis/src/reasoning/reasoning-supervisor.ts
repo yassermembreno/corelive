@@ -39,7 +39,8 @@ export type SupervisorFinishReason =
   | 'budget_exhausted'
   | 'timeout'
   | 'review_rounds_exhausted'
-  | 'query_no_specialists';
+  | 'query_no_specialists'
+  | 'pending_review';
 
 export type SupervisorRunResult = {
   context: SharedReasoningContext;
@@ -109,7 +110,6 @@ export class ReasoningSupervisor {
     const combinedSignal = signal ?? execController.signal;
 
     try {
-      // Bound replan loops to avoid infinite cycles.
       for (let round = 0; round < 16; round++) {
         if (combinedSignal.aborted) {
           context.getMutable().executionState.finishReason = 'timeout';
@@ -152,6 +152,13 @@ export class ReasoningSupervisor {
               message: 'Model call or token budget exhausted',
             });
           }
+          if (plan.reason === 'pending_review') {
+            limitations.push({
+              code: 'PENDING_REVIEW',
+              message:
+                'Findings remain unreviewed; report will omit unpublished proposals',
+            });
+          }
           break;
         }
 
@@ -161,7 +168,6 @@ export class ReasoningSupervisor {
           break;
         }
 
-        // Group independent tasks (no unmet deps among ready set).
         const contributions = await Promise.all(
           ready.map((task) =>
             this.runTask({
@@ -176,10 +182,11 @@ export class ReasoningSupervisor {
           ),
         );
 
-        // Serialized merges — each contribution must use the latest version.
+        // Serialized merges — never silently rewrite basedOnVersion.
         for (const item of contributions) {
           if (!item) continue;
-          const { specialist, task, contribution, error } = item;
+          const { specialist, task, contribution, error, contextVersion } =
+            item;
 
           this.recordSpecialist(context, {
             specialistId: specialist.id,
@@ -194,7 +201,7 @@ export class ReasoningSupervisor {
           const key = taskIdempotencyKey({
             specialistId: specialist.id,
             taskId: task.taskId,
-            basedOnVersion: context.contextVersion,
+            basedOnVersion: contextVersion,
             feedback: task.feedback,
           });
           context.getMutable().executionState.completedTaskKeys.push(key);
@@ -207,20 +214,21 @@ export class ReasoningSupervisor {
             continue;
           }
 
-          // Evidence reviewer: apply decisions, then merge empty contribution for audit.
           if (specialist.id === 'evidence-reviewer') {
             const decisions = parseReviewDecisions(contribution);
             const data = context.getMutable();
+            const reviewedAt = data.contextVersion;
             const applied = applyReviewDecisionsToContext(
               data.claims,
               data.hypotheses,
               decisions,
               specialist.id,
-              data.contextVersion,
+              reviewedAt,
               limits.maxReviewRounds,
             );
             data.claims = applied.claims;
             data.hypotheses = applied.hypotheses;
+            context.markReviewed(reviewedAt);
 
             const unresolved = [
               ...data.claims,
@@ -237,10 +245,11 @@ export class ReasoningSupervisor {
             }
           }
 
-          // Re-stamp basedOnVersion for serialized merge after parallel execute.
           const stamped: AgentContribution = {
             ...contribution,
-            basedOnVersion: context.contextVersion,
+            originalBasedOnVersion:
+              contribution.originalBasedOnVersion ??
+              contribution.basedOnVersion,
           };
           const merged = await this.merger.merge(context, stamped);
           if (!merged.ok) {
@@ -273,12 +282,11 @@ export class ReasoningSupervisor {
     tasks: SpecialistTask[],
     context: SharedReasoningContext,
   ): SpecialistTask[] {
+    // Only successful completions satisfy dependsOn — failed tasks do not.
     const completedTaskIds = new Set(
       context
         .getMutable()
-        .executionState.specialists.filter(
-          (s) => s.status === 'completed' || s.status === 'failed',
-        )
+        .executionState.specialists.filter((s) => s.status === 'completed')
         .map((s) => s.taskId),
     );
     return tasks.filter((t) =>
@@ -298,6 +306,7 @@ export class ReasoningSupervisor {
     specialist: Specialist;
     task: SpecialistTask;
     contribution: AgentContribution | null;
+    contextVersion: number;
     error?: string;
   } | null> {
     const handlers = input.registry.selectForTask(
@@ -317,24 +326,32 @@ export class ReasoningSupervisor {
       return null;
     }
 
-    // Snapshot immutable view at current version for the specialist.
     const view = input.context.view();
+    const contextVersion = view.contextVersion;
     try {
       const contribution = await withTimeout(
         specialist.execute(input.task, view),
         input.limits.specialistTimeoutMs,
         input.signal,
       );
+      // Single centralized completion event — specialists must not also log ok.
+      // Never dump review decision payloads or source excerpts into logs.
+      const safeMessage =
+        specialist.id === 'evidence-reviewer'
+          ? undefined
+          : contribution.execution.message
+              ?.replace(/\s+/g, ' ')
+              .slice(0, 120);
       input.logger?.log({
         operation: input.operation === 'query' ? 'explain' : input.operation,
         latencyMs: contribution.execution.latencyMs,
         result: contribution.execution.status,
         executionId: input.context.executionId,
         specialistId: specialist.id,
-        contextVersion: view.contextVersion,
-        message: contribution.execution.message?.slice(0, 200),
+        contextVersion,
+        message: safeMessage,
       });
-      return { specialist, task: input.task, contribution };
+      return { specialist, task: input.task, contribution, contextVersion };
     } catch (error) {
       const message = error instanceof Error ? error.message : String(error);
       input.logger?.log({
@@ -343,13 +360,14 @@ export class ReasoningSupervisor {
         result: 'error',
         executionId: input.context.executionId,
         specialistId: specialist.id,
-        contextVersion: view.contextVersion,
+        contextVersion,
         message,
       });
       return {
         specialist,
         task: input.task,
         contribution: null,
+        contextVersion,
         error: message,
       };
     }
