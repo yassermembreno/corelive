@@ -51,4 +51,4 @@ Además, `markRevised` **añadía** una fila `Revised` y **dejaba** la original 
 
 ## SHA
 
-Se documenta en el commit de esta entrega (`git rev-parse HEAD` tras el commit).
+SHA: eb6e22484c45ac9f9b0a642753ce7bc398c4f63d
