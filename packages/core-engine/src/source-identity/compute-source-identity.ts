@@ -92,7 +92,14 @@ async function readCommitSha(
 
 async function isDirty(repositoryRoot: string): Promise<boolean> {
   try {
-    const status = await gitStdout(repositoryRoot, ['status', '--porcelain']);
+    // Scope to the indexed tree so sibling extract dirs (e.g.
+    // ../.corelive-graphify-*) do not flip dirty during Graphify runs.
+    const status = await gitStdout(repositoryRoot, [
+      'status',
+      '--porcelain',
+      '--',
+      '.',
+    ]);
     return status.trim().length > 0;
   } catch {
     return false;

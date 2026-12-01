@@ -1,7 +1,8 @@
-import { mkdtempSync, rmSync } from 'node:fs';
+import { cpSync, mkdirSync, mkdtempSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { spawn } from 'node:child_process';
 
 import { describe, expect, it } from 'vitest';
 
@@ -9,16 +10,57 @@ import { argvForCommander } from '../src/argv-for-commander.js';
 
 const cliRoot = fileURLToPath(new URL('..', import.meta.url));
 const monorepoRoot = fileURLToPath(new URL('../../..', import.meta.url));
-const miniRepo = join(
+const fixtureMiniRepo = join(
   monorepoRoot,
   'packages/source-graphify/test/fixtures/mini-repo',
 );
+
+async function git(cwd: string, args: string[]): Promise<void> {
+  await new Promise<void>((resolvePromise, reject) => {
+    const child = spawn('git', args, {
+      cwd,
+      stdio: 'ignore',
+      env: {
+        ...process.env,
+        GIT_AUTHOR_NAME: 'CoreLive',
+        GIT_AUTHOR_EMAIL: 'test@corelive.local',
+        GIT_COMMITTER_NAME: 'CoreLive',
+        GIT_COMMITTER_EMAIL: 'test@corelive.local',
+      },
+    });
+    child.on('error', reject);
+    child.on('close', (code) => {
+      if (code === 0) resolvePromise();
+      else reject(new Error(`git failed: ${args.join(' ')}`));
+    });
+  });
+}
+
+/**
+ * Graphify extract writes `.corelive-graphify-*` beside the indexed root.
+ * Indexing the in-tree fixture can flip monorepo fingerprints/dirty flags.
+ * Isolate like phase1-real-e2e: copy + private git repo.
+ */
+async function prepareIsolatedMiniRepo(): Promise<{
+  root: string;
+  dataDir: string;
+  repoDir: string;
+}> {
+  const root = mkdtempSync(join(tmpdir(), 'corelive-phase2-'));
+  const dataDir = join(root, 'data');
+  const repoDir = join(root, 'repo');
+  mkdirSync(dataDir, { recursive: true });
+  cpSync(fixtureMiniRepo, repoDir, { recursive: true });
+  await git(repoDir, ['init']);
+  await git(repoDir, ['add', '.']);
+  await git(repoDir, ['commit', '-m', 'init']);
+  return { root, dataDir, repoDir };
+}
 
 async function runCli(
   args: string[],
   env: Record<string, string | undefined>,
 ): Promise<{ code: number; stdout: string; stderr: string; command: string }> {
-  const { spawn } = await import('node:child_process');
   const command = `cli.ts ${args.join(' ')}`;
   return new Promise((resolve, reject) => {
     const child = spawn(
@@ -66,9 +108,9 @@ function expectExitZero(result: {
 
 describe('phase2 analysis CLI', () => {
   it('indexes mini-repo and explains/impacts with --no-model --json', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'corelive-phase2-'));
+    const { root, dataDir, repoDir } = await prepareIsolatedMiniRepo();
     try {
-      const index = await runCli(['index', miniRepo], {
+      const index = await runCli(['index', repoDir], {
         CORELIVE_DATA_DIR: dataDir,
       });
       expectExitZero(index);
@@ -101,14 +143,14 @@ describe('phase2 analysis CLI', () => {
         ),
       ).toBe(true);
     } finally {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }, 120_000);
 
   it('prints human-readable Spanish output by default', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'corelive-phase2-human-'));
+    const { root, dataDir, repoDir } = await prepareIsolatedMiniRepo();
     try {
-      const index = await runCli(['index', miniRepo], {
+      const index = await runCli(['index', repoDir], {
         CORELIVE_DATA_DIR: dataDir,
       });
       expectExitZero(index);
@@ -131,14 +173,14 @@ describe('phase2 analysis CLI', () => {
       expect(explain.stdout).toContain('Explicación:');
       expect(explain.stdout).toContain('--repo');
     } finally {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }, 120_000);
 
   it('keeps --json contract without sourceEvidence field', async () => {
-    const dataDir = mkdtempSync(join(tmpdir(), 'corelive-phase2-json-'));
+    const { root, dataDir, repoDir } = await prepareIsolatedMiniRepo();
     try {
-      const index = await runCli(['index', miniRepo], {
+      const index = await runCli(['index', repoDir], {
         CORELIVE_DATA_DIR: dataDir,
       });
       expectExitZero(index);
@@ -150,7 +192,7 @@ describe('phase2 analysis CLI', () => {
           '--no-model',
           '--json',
           '--repo',
-          miniRepo,
+          repoDir,
         ],
         { CORELIVE_DATA_DIR: dataDir },
       );
@@ -162,7 +204,7 @@ describe('phase2 analysis CLI', () => {
       expect(report.derived).toBeTruthy();
       expect(Array.isArray(report.limitations)).toBe(true);
     } finally {
-      rmSync(dataDir, { recursive: true, force: true });
+      rmSync(root, { recursive: true, force: true });
     }
   }, 120_000);
 

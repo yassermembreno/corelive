@@ -100,4 +100,29 @@ describe('computeContentFingerprint', () => {
       await rm(root, { recursive: true, force: true });
     }
   });
+
+  it('ignores untracked siblings outside the indexed subdirectory', async () => {
+    const root = await mkdtemp(join(tmpdir(), 'corelive-fp-scope-'));
+
+    try {
+      await git(root, ['init']);
+      await mkdir(join(root, 'fixture'), { recursive: true });
+      await writeFile(join(root, 'fixture/a.ts'), 'export const a = 1;\n');
+      await git(root, ['add', '.']);
+      await git(root, ['commit', '-m', 'init']);
+
+      const before = await computeContentFingerprint(join(root, 'fixture'));
+
+      await mkdir(join(root, '.corelive-graphify-fake'), { recursive: true });
+      await writeFile(
+        join(root, '.corelive-graphify-fake/graph.json'),
+        '{"nodes":[]}\n',
+      );
+
+      const after = await computeContentFingerprint(join(root, 'fixture'));
+      expect(after).toBe(before);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
 });

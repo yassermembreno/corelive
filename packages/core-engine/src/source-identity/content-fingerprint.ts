@@ -1,6 +1,6 @@
 import { createHash } from 'node:crypto';
 import { readFile } from 'node:fs/promises';
-import { join, relative, sep } from 'node:path';
+import { join, relative, resolve, sep } from 'node:path';
 
 import { gitStdout } from './git-stdout.js';
 
@@ -9,30 +9,40 @@ import { gitStdout } from './git-stdout.js';
  *
  * Formula (Phase 0):
  *   HEAD
- * + git diff HEAD --binary   (staged + unstaged tracked)
- * + content hashes of untracked files (sorted normalized paths)
+ * + git diff HEAD --binary scoped to repositoryRoot
+ * + content hashes of untracked files under repositoryRoot (sorted paths)
  *
- * Does not mirror .graphifyignore. False SOURCE_CHANGED on unrelated
- * untracked files is acceptable in Phase 0.
+ * Scoping matters when `repositoryRoot` is a subdirectory of a larger git
+ * worktree (e.g. a fixture inside the CoreLive monorepo). Unrelated
+ * sibling paths such as `.corelive-graphify-*` extract dirs must not flip
+ * SOURCE_CHANGED_DURING_EXTRACTION.
  */
 export async function computeContentFingerprint(
   repositoryRoot: string,
 ): Promise<string> {
-  const head = await gitStdout(repositoryRoot, ['rev-parse', 'HEAD']).catch(
+  const absoluteRoot = resolve(repositoryRoot);
+
+  const head = await gitStdout(absoluteRoot, ['rev-parse', 'HEAD']).catch(
     () => 'NO_HEAD',
   );
 
-  const diff = await gitStdout(repositoryRoot, [
+  const diff = await gitStdout(absoluteRoot, [
     'diff',
     'HEAD',
     '--binary',
+    '--',
+    '.',
   ]).catch(() => '');
 
-  const untrackedPaths = await listUntrackedFiles(repositoryRoot);
+  const untrackedPaths = await listUntrackedFiles(absoluteRoot);
   const untrackedEntries: string[] = [];
 
   for (const filePath of untrackedPaths) {
-    const absolute = join(repositoryRoot, filePath);
+    const absolute = join(absoluteRoot, filePath);
+    // Defense in depth: ignore anything that escaped the indexed root.
+    if (!isPathInsideRoot(absolute, absoluteRoot)) {
+      continue;
+    }
     const content = await readFile(absolute);
     const fileHash = createHash('sha256').update(content).digest('hex');
     untrackedEntries.push(`${normalizeRepoPath(filePath)}:${fileHash}`);
@@ -50,11 +60,15 @@ export async function computeContentFingerprint(
 }
 
 async function listUntrackedFiles(repositoryRoot: string): Promise<string[]> {
+  // Restrict to the indexed tree. Without `-- .`, a subdirectory of a
+  // monorepo would include sibling extract dirs and unrelated untracked files.
   const output = await gitStdout(repositoryRoot, [
     'ls-files',
     '--others',
     '--exclude-standard',
     '-z',
+    '--',
+    '.',
   ]).catch(() => '');
 
   if (!output) {
@@ -67,6 +81,11 @@ async function listUntrackedFiles(repositoryRoot: string): Promise<string[]> {
     .filter(Boolean)
     .map(normalizeRepoPath)
     .sort();
+}
+
+function isPathInsideRoot(absolutePath: string, root: string): boolean {
+  const normalizedRoot = root.endsWith(sep) ? root : root + sep;
+  return absolutePath === root || absolutePath.startsWith(normalizedRoot);
 }
 
 function normalizeRepoPath(filePath: string): string {
