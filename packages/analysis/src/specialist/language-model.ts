@@ -8,6 +8,10 @@ export type LanguageModelResponse = {
   text: string;
   model: string;
   latencyMs: number;
+  /** Present when the provider reports prompt tokens. */
+  promptTokens?: number;
+  /** Present when the provider reports completion tokens. */
+  completionTokens?: number;
 };
 
 export type LanguageModel = {

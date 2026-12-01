@@ -11,7 +11,8 @@
     "typecheck": "tsc -p tsconfig.json",
     "test": "vitest run",
     "eval": "tsx eval/run-deterministic.ts",
-    "eval:model": "tsx eval/run-agentic.ts"
+    "eval:model": "tsx eval/run-agentic.ts",
+    "eval:compare": "tsx eval/run-comparison.ts"
   },
   "dependencies": {
     "@corelive/core-engine": "workspace:*",

@@ -7,6 +7,10 @@ export type AnalysisLogEvent = {
   nodeCount?: number;
   edgeCount?: number;
   message?: string;
+  /** Supervised reasoning correlation (optional). */
+  executionId?: string;
+  specialistId?: string;
+  contextVersion?: number;
 };
 
 export type AnalysisLogger = {

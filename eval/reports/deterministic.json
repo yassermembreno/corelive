@@ -1,6 +1,6 @@
 {
   "suite": "deterministic",
-  "generatedAt": "2026-12-01T16:37:57.119Z",
+  "generatedAt": "2026-12-01T18:28:38.782Z",
   "total": 14,
   "passed": 14,
   "failed": 0,
@@ -9,85 +9,85 @@
       "id": "explain-component",
       "pass": true,
       "failures": [],
-      "latencyMs": 5.698167000000012
+      "latencyMs": 5.91904199999999
     },
     {
       "id": "direct-calls-dependency",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.47900000000004184
+      "latencyMs": 0.34658300000000963
     },
     {
       "id": "transitive-impact-calls",
       "pass": true,
       "failures": [],
-      "latencyMs": 1.3837909999999738
+      "latencyMs": 1.1809590000000298
     },
     {
       "id": "imports-separated-from-calls",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.40545800000006693
+      "latencyMs": 0.3263329999999769
     },
     {
       "id": "valid-evidence",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.32483300000001236
+      "latencyMs": 0.31112500000006094
     },
     {
       "id": "inconsistent-evidence-path",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.006499999999959982
+      "latencyMs": 0.006292000000030384
     },
     {
       "id": "symbol-ambiguous",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.10083300000007966
+      "latencyMs": 0.1053749999999809
     },
     {
       "id": "symbol-missing",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.09754199999997581
+      "latencyMs": 0.10341700000003584
     },
     {
       "id": "rationale-null",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.36549999999999727
+      "latencyMs": 0.3597499999999627
     },
     {
       "id": "truncated-neighborhood",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.45479100000000017
+      "latencyMs": 0.5332919999999604
     },
     {
       "id": "contains-excluded",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.3315419999998994
+      "latencyMs": 0.3025000000000091
     },
     {
       "id": "test-evidence-absent",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.8147500000000036
+      "latencyMs": 0.7549589999999853
     },
     {
       "id": "reject-unsupported-motivation-contract",
       "pass": true,
       "failures": [],
-      "latencyMs": 0.38125000000002274
+      "latencyMs": 0.35187499999995
     },
     {
       "id": "human-presenter-fidelity",
       "pass": true,
       "failures": [],
-      "latencyMs": 8.502250000000004
+      "latencyMs": 8.348833000000013
     }
   ]
 }

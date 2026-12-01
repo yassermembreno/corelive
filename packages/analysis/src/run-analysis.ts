@@ -21,6 +21,8 @@ export type RunAnalysisDependencies = {
   limits?: AnalysisDependencies['limits'];
   /** Explicit checkout root for source evidence; never inferred from identity. */
   repositoryRoot?: string;
+  /** Defaults to supervised multi-agent reasoning. */
+  reasoning?: AnalysisDependencies['reasoning'];
 };
 
 export type RunAnalysisResult =
@@ -51,6 +53,7 @@ export async function runAnalysis(
       logger,
       limits,
       repositoryRoot: dependencies.repositoryRoot,
+      reasoning: dependencies.reasoning,
     },
     limits,
     logger,

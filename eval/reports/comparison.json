@@ -1,0 +1,52 @@
+{
+  "suite": "comparison",
+  "status": "completed",
+  "generatedAt": "2026-12-01T18:30:03.540Z",
+  "latencyMs": 48752.157,
+  "model": "llama3.2",
+  "host": "http://127.0.0.1:11434",
+  "cases": 3,
+  "legacy": {
+    "mode": "legacy",
+    "runs": 3,
+    "usefulRuns": 3,
+    "usefulRate": 1,
+    "rejectedInferenceRate": 1,
+    "unsupportedClaimRuns": 0,
+    "specialistContradictions": 0,
+    "claimFidelityPassRate": 0,
+    "functionalRubricPassRate": 0,
+    "latencyMs": [
+      2610.6185419999965,
+      3914.8746250000004,
+      5898.524083
+    ],
+    "latencyP50": 3914.8746250000004,
+    "latencyP95": 5898.524083,
+    "modelCallsTotal": 3,
+    "estimatedTokensTotal": 0,
+    "structuralClaimAccuracy": 1
+  },
+  "supervised": {
+    "mode": "supervised",
+    "runs": 3,
+    "usefulRuns": 3,
+    "usefulRate": 1,
+    "rejectedInferenceRate": 0,
+    "unsupportedClaimRuns": 0,
+    "specialistContradictions": 0,
+    "claimFidelityPassRate": 1,
+    "functionalRubricPassRate": 1,
+    "latencyMs": [
+      1438.286374999996,
+      1605.9141249999993,
+      30794.826707999997
+    ],
+    "latencyP50": 1605.9141249999993,
+    "latencyP95": 30794.826707999997,
+    "modelCallsTotal": 4,
+    "estimatedTokensTotal": 5858,
+    "structuralClaimAccuracy": 1
+  },
+  "note": "Do not declare multi-agent superiority without inspecting these metrics. Numbers alone define the comparison."
+}

@@ -13,7 +13,7 @@ import {
   InMemoryGraphRepository,
 } from './helpers/in-memory-repo.js';
 
-describe('specialist degradation', () => {
+describe('specialist degradation (legacy)', () => {
   const repo = new InMemoryGraphRepository(explainFixtureSnapshot());
 
   it('keeps observed/derived when model returns invalid JSON payload', async () => {
@@ -30,7 +30,12 @@ describe('specialist degradation', () => {
 
     const result = await runAnalysis(
       { operation: 'explain', symbol: 'gamma', noModel: false },
-      { graphRepository: repo, model, logger: silentAnalysisLogger },
+      {
+        graphRepository: repo,
+        model,
+        logger: silentAnalysisLogger,
+        reasoning: 'legacy',
+      },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -59,7 +64,12 @@ describe('specialist degradation', () => {
 
     const result = await runAnalysis(
       { operation: 'impact', symbol: 'gamma', noModel: false, maxDepth: 3 },
-      { graphRepository: repo, model, logger: silentAnalysisLogger },
+      {
+        graphRepository: repo,
+        model,
+        logger: silentAnalysisLogger,
+        reasoning: 'legacy',
+      },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -86,7 +96,12 @@ describe('specialist degradation', () => {
 
     const result = await runAnalysis(
       { operation: 'explain', symbol: 'gamma', noModel: false },
-      { graphRepository: repo, model, logger: silentAnalysisLogger },
+      {
+        graphRepository: repo,
+        model,
+        logger: silentAnalysisLogger,
+        reasoning: 'legacy',
+      },
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
@@ -101,5 +116,73 @@ describe('specialist degradation', () => {
     const text = presentReport(result.value);
     expect(text).toContain('Interpretación del modelo no disponible');
     expect(text).not.toContain('Ollama HTTP 500');
+  });
+});
+
+describe('specialist degradation (supervised)', () => {
+  const repo = new InMemoryGraphRepository(explainFixtureSnapshot());
+
+  it('keeps observed/derived and omits invented text when code model is invalid', async () => {
+    const rejected = '{"responsibility":"I invent inverted claims"}';
+    const model: LanguageModel = {
+      async complete() {
+        return {
+          text: rejected,
+          model: 'fake',
+          latencyMs: 1,
+        };
+      },
+    };
+
+    const result = await runAnalysis(
+      { operation: 'explain', symbol: 'gamma', noModel: false },
+      {
+        graphRepository: repo,
+        model,
+        logger: silentAnalysisLogger,
+        reasoning: 'supervised',
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(
+      result.value.derived.explain?.callers.some((c) => c.name === 'beta'),
+    ).toBe(true);
+    // Dependency claims may still publish; invented narrative must not.
+    const text = presentReport(result.value);
+    expect(text).toContain('beta');
+    expect(text).not.toContain('I invent inverted claims');
+    expect(text).not.toContain(rejected);
+    if (result.value.inferred?.responsibility) {
+      expect(result.value.inferred.responsibility.text).not.toContain(
+        'I invent inverted claims',
+      );
+    }
+  });
+
+  it('keeps structural facts when the model times out', async () => {
+    const model: LanguageModel = {
+      async complete() {
+        throw new LanguageModelTimeoutError();
+      },
+    };
+
+    const result = await runAnalysis(
+      { operation: 'impact', symbol: 'gamma', noModel: false, maxDepth: 3 },
+      {
+        graphRepository: repo,
+        model,
+        logger: silentAnalysisLogger,
+        reasoning: 'supervised',
+      },
+    );
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+
+    expect(result.value.derived.impact?.structuralConsumers.length).toBeGreaterThan(
+      0,
+    );
+    expect(result.value.observed.node.name).toBe('gamma');
   });
 });

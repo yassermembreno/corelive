@@ -1,3 +1,5 @@
+import { randomUUID } from 'node:crypto';
+
 import type { QueryError } from '@corelive/core-engine';
 import { EdgeType, type KnowledgeSnapshot } from '@corelive/domain';
 
@@ -16,6 +18,17 @@ import type {
 import type { AnalysisLimits } from '../contracts/limits.js';
 import { DEFAULT_ANALYSIS_EDGE_TYPES } from '../edge-semantics.js';
 import type { AnalysisLogger } from '../logging.js';
+import {
+  adaptContextToInferred,
+  type ReasoningAuditSummary,
+} from '../reasoning/report-adapter.js';
+import { ReasoningSupervisor } from '../reasoning/reasoning-supervisor.js';
+import { seedReasoningContext } from '../reasoning/seed-from-assembled.js';
+import { SpecialistRegistry } from '../reasoning/specialist-registry.js';
+import { CodeSpecialist } from '../reasoning/specialists/code-specialist.js';
+import { DependencySpecialist } from '../reasoning/specialists/dependency-specialist.js';
+import { EvidenceReviewer } from '../reasoning/specialists/evidence-reviewer.js';
+import { ImpactSpecialist } from '../reasoning/specialists/impact-specialist.js';
 import { ExplanationSpecialist } from '../specialist/explanation-specialist.js';
 import type { LanguageModel } from '../specialist/language-model.js';
 import {
@@ -29,6 +42,8 @@ import {
   type SourceEvidenceResult,
 } from '../tools/source-evidence-tool.js';
 
+export type ReasoningMode = 'legacy' | 'supervised';
+
 export type AnalysisDependencies = {
   graphRepository: ConstructorParameters<typeof ComponentQueryTool>[0];
   model?: LanguageModel | null;
@@ -39,6 +54,11 @@ export type AnalysisDependencies = {
    * Never inferred from SourceIdentity.repositoryUri or the source catalog.
    */
   repositoryRoot?: string;
+  /**
+   * `legacy` = single ExplanationSpecialist (comparison baseline).
+   * `supervised` = ReasoningSupervisor + specialists (default).
+   */
+  reasoning?: ReasoningMode;
 };
 
 export type AnalysisFailure =
@@ -197,6 +217,8 @@ export type AnalysisSuccess = {
   value: AnalysisReport;
   /** Present when repositoryRoot was provided; never folded into AnalysisReport. */
   sourceEvidence?: SourceEvidenceResult | null;
+  /** Supervised-mode audit summary; never folded into AnalysisReport. */
+  reasoning?: ReasoningAuditSummary;
 };
 
 export class AnalysisOrchestrator {
@@ -205,6 +227,8 @@ export class AnalysisOrchestrator {
   private readonly sourceEvidenceTool = new SourceEvidenceTool();
   private readonly specialist: ExplanationSpecialist;
   private readonly limits: AnalysisLimits;
+  private readonly logger: AnalysisLogger;
+  private readonly reasoningMode: ReasoningMode;
 
   constructor(
     private readonly deps: AnalysisDependencies,
@@ -214,6 +238,8 @@ export class AnalysisOrchestrator {
     this.componentTool = new ComponentQueryTool(deps.graphRepository);
     this.specialist = new ExplanationSpecialist(deps.model ?? null, logger);
     this.limits = limits;
+    this.logger = logger;
+    this.reasoningMode = deps.reasoning ?? 'supervised';
   }
 
   async run(
@@ -297,10 +323,40 @@ export class AnalysisOrchestrator {
       includeContains,
     );
 
+    if (this.reasoningMode === 'legacy') {
+      return this.runLegacy({
+        request,
+        assembled,
+        limitations,
+        snapshotId: snapshot.id,
+        sourceEvidence,
+        started,
+      });
+    }
+
+    return this.runSupervised({
+      request,
+      assembled,
+      limitations,
+      snapshotId: snapshot.id,
+      sourceEvidence,
+      started,
+    });
+  }
+
+  private async runLegacy(input: {
+    request: AnalysisRequest;
+    assembled: ReturnType<typeof assembleContext>;
+    limitations: Limitation[];
+    snapshotId: string;
+    sourceEvidence: SourceEvidenceResult | null;
+    started: number;
+  }): Promise<AnalysisSuccess> {
+    const { request, assembled, limitations, snapshotId, sourceEvidence, started } =
+      input;
     let inferred = null;
     let modelUsed = false;
     let promptVersion: string | undefined;
-    let specialistLatency = 0;
 
     if (!request.noModel) {
       const specialist = await this.specialist.interpret({
@@ -315,33 +371,151 @@ export class AnalysisOrchestrator {
       inferred = specialist.inferred;
       modelUsed = specialist.modelUsed;
       promptVersion = specialist.promptVersion;
-      specialistLatency = specialist.latencyMs;
       if (specialist.limitation) {
         limitations.push(specialist.limitation);
       }
     }
 
-    void specialistLatency;
-
-    const report: AnalysisReport = {
-      operation: request.operation,
-      snapshotId: snapshot.id,
-      symbol: request.symbol,
-      observed: assembled.observed,
-      derived: assembled.derived,
-      inferred,
-      limitations,
-      meta: {
-        modelUsed,
-        promptVersion,
-        latencyMs: Date.now() - started,
+    return {
+      ok: true,
+      value: {
+        operation: request.operation,
+        snapshotId,
+        symbol: request.symbol,
+        observed: assembled.observed,
+        derived: assembled.derived,
+        inferred,
+        limitations,
+        meta: {
+          modelUsed,
+          promptVersion,
+          latencyMs: Date.now() - started,
+        },
       },
+      sourceEvidence,
     };
+  }
+
+  private async runSupervised(input: {
+    request: AnalysisRequest;
+    assembled: ReturnType<typeof assembleContext>;
+    limitations: Limitation[];
+    snapshotId: string;
+    sourceEvidence: SourceEvidenceResult | null;
+    started: number;
+  }): Promise<AnalysisSuccess> {
+    const { request, assembled, limitations, snapshotId, sourceEvidence, started } =
+      input;
+
+    // Compatibility: --no-model keeps inferred null and skips the language model.
+    if (request.noModel) {
+      return {
+        ok: true,
+        value: {
+          operation: request.operation,
+          snapshotId,
+          symbol: request.symbol,
+          observed: assembled.observed,
+          derived: assembled.derived,
+          inferred: null,
+          limitations,
+          meta: {
+            modelUsed: false,
+            latencyMs: Date.now() - started,
+          },
+        },
+        sourceEvidence,
+      };
+    }
+
+    const context = seedReasoningContext({
+      snapshotId,
+      assembled: {
+        ...assembled,
+        // Ensure operation matches request for impact seed detection.
+        derived:
+          request.operation === 'impact'
+            ? {
+                ...assembled.derived,
+                impact:
+                  assembled.derived.impact ??
+                  ({
+                    structuralConsumers: [],
+                    moduleBindings: [],
+                    references: [],
+                    truncated: false,
+                    maxDepth: 0,
+                    direction: 'incoming' as const,
+                    edgeTypesApplied: [],
+                  }),
+              }
+            : assembled.derived,
+      },
+      limits: this.limits,
+      executionId: randomUUID(),
+    });
+
+    // Force analysisSeed.operation from the request.
+    const mutable = context.getMutable();
+    if (mutable.analysisSeed) {
+      mutable.analysisSeed = {
+        ...mutable.analysisSeed,
+        operation: request.operation,
+        symbol: request.symbol,
+      };
+    }
+
+    const registry = new SpecialistRegistry();
+    registry.register(new DependencySpecialist());
+    registry.register(
+      new CodeSpecialist(this.deps.model ?? null, this.logger),
+    );
+    if (request.operation === 'impact') {
+      registry.register(
+        new ImpactSpecialist(this.deps.model ?? null, this.logger),
+      );
+    }
+    registry.register(new EvidenceReviewer());
+
+    const supervisor = new ReasoningSupervisor();
+    const supervised = await supervisor.run({
+      operation: request.operation,
+      noModel: false,
+      context,
+      registry,
+      limits: this.limits,
+      logger: this.logger,
+    });
+
+    limitations.push(...supervised.limitations);
+
+    const adapted = adaptContextToInferred(context, {
+      rationale: assembled.observed.rationale,
+      authorizedIds: assembled.authorizedIds,
+      authorizedRelations: assembled.authorizedRelations,
+    });
+    limitations.push(...adapted.limitations);
+
+    const modelUsed = supervised.modelCalls > 0;
 
     return {
       ok: true,
-      value: report,
+      value: {
+        operation: request.operation,
+        snapshotId,
+        symbol: request.symbol,
+        observed: assembled.observed,
+        derived: assembled.derived,
+        inferred: adapted.inferred,
+        limitations,
+        meta: {
+          modelUsed,
+          promptVersion: modelUsed ? 'v1' : undefined,
+          latencyMs: Date.now() - started,
+        },
+      },
       sourceEvidence,
+      reasoning: adapted.ledgerSummary,
     };
   }
 }

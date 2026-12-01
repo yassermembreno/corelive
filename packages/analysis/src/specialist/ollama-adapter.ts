@@ -57,6 +57,8 @@ export class OllamaAdapter implements LanguageModel {
       const body = (await response.json()) as {
         message?: { content?: string };
         model?: string;
+        prompt_eval_count?: number;
+        eval_count?: number;
       };
       const text = body.message?.content ?? '';
       if (!text.trim()) {
@@ -67,6 +69,12 @@ export class OllamaAdapter implements LanguageModel {
         text,
         model: body.model ?? this.model,
         latencyMs: Date.now() - started,
+        promptTokens:
+          typeof body.prompt_eval_count === 'number'
+            ? body.prompt_eval_count
+            : undefined,
+        completionTokens:
+          typeof body.eval_count === 'number' ? body.eval_count : undefined,
       };
     } catch (error) {
       if (error instanceof LanguageModelError) {

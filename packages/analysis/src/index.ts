@@ -38,7 +38,22 @@ export {
   type AnalysisDependencies,
   type AnalysisFailure,
   type AnalysisSuccess,
+  type ReasoningMode,
 } from './orchestrator/analysis-orchestrator.js';
+export {
+  createReasoningContext,
+  ReasoningSupervisor,
+  SpecialistRegistry,
+  DependencySpecialist,
+  CodeSpecialist,
+  ImpactSpecialist,
+  EvidenceReviewer,
+  DeterministicPlanningStrategy,
+  adaptContextToInferred,
+  type ReasoningAuditSummary,
+  type Specialist,
+  type PlanningStrategy,
+} from './reasoning/index.js';
 export { ComponentQueryTool } from './tools/component-query-tool.js';
 export { DependencyTool } from './tools/dependency-tool.js';
 export {

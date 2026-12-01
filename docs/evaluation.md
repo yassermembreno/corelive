@@ -32,6 +32,18 @@ Measures:
 
 Report: [`eval/reports/agentic.json`](../eval/reports/agentic.json)
 
+## Legacy vs supervised comparison
+
+```bash
+CORELIVE_MODEL=llama3.2 pnpm --filter @corelive/analysis eval:compare
+```
+
+Runs the same fixture cases and model through `reasoning: 'legacy'` and `reasoning: 'supervised'`. Records useful-run rate, structural claim accuracy, functional rubric pass rate, unsupported claims, rejected-inference rate, latency P50/P95, model calls, and estimated tokens.
+
+Report: [`eval/reports/comparison.json`](../eval/reports/comparison.json)
+
+If Ollama is unavailable, the runner writes `status: "blocked"` and exits `2`. Do not declare multi-agent superiority without a completed comparison.
+
 ### Recorded run (2026-11-21)
 
 | Field | Value |

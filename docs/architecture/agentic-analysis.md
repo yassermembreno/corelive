@@ -1,4 +1,4 @@
-# Agentic analysis architecture (Phase 2)
+# Agentic analysis architecture (Phase 2+)
 
 ```text
 CLI / runAnalysis(request, dependencies)
@@ -14,22 +14,42 @@ AnalysisOrchestrator
           |
           v
 ContextAssembler  (authorized ids + untrusted data envelope
-                   + optional untrustedSource excerpt)
+                   + optional untrustedSource)
           |
-          v
-ExplanationSpecialist  (optional LanguageModel port)
+          +-- reasoning: 'legacy' -------------> ExplanationSpecialist
+          |                                      (comparison baseline)
           |
-          v
-OutputValidator  (Zod + id allow-list)
-          |
-          v
+          +-- reasoning: 'supervised' (default)
+                      |
+                      v
+              SharedReasoningContext (per execution / snapshot)
+                      |
+                      v
+              ReasoningSupervisor + DeterministicPlanningStrategy
+                      |
+                      +-- DependencySpecialist (deterministic)
+                      +-- CodeSpecialist (LanguageModel port)
+                      +-- ImpactSpecialist (impact only; LanguageModel port)
+                      +-- EvidenceReviewer (deterministic gate)
+                      |
+                      v
+              ContributionMerger (optimistic basedOnVersion)
+                      |
+                      v
+              adaptContextToInferred → validateInferred
+                      |
+                      v
 AnalysisReport { observed, derived, inferred, limitations }
           |
           v
 ReportPresenter  (deterministic Spanish text; outside the model)
 ```
 
-`ReportPresenter` never calls a language model. Source excerpts enter the specialist payload as `untrustedSource` and do not authorize new graph edges. See [`docs/analysis/human-readable-report.md`](../analysis/human-readable-report.md).
+`ReportPresenter` never calls a language model. Source excerpts enter specialist payloads as `untrustedSource` and do not authorize new graph edges. See [`docs/analysis/human-readable-report.md`](../analysis/human-readable-report.md).
+
+Supervised audit (`executionId`, ledger summary) is returned beside the report on `AnalysisSuccess.reasoning`, same pattern as `sourceEvidence` — never forced into `AnalysisReport`.
+
+LangGraph.js was evaluated and **not** adopted. See [`langgraph-evaluation.md`](./langgraph-evaluation.md).
 
 ## Knowledge separation
 
@@ -37,10 +57,10 @@ ReportPresenter  (deterministic Spanish text; outside the model)
 | --- | --- | --- |
 | `observed` | snapshot tools | Node, locations, literal relations, evidence records, `rationale` |
 | `derived` | graph algorithms | Neighborhood walks, typed consumer lists, truncation |
-| `inferred` | specialist only | Hypotheses validated against authorized ids |
-| `limitations` | orchestrator | Missing evidence, truncations, policy warnings |
+| `inferred` | specialists + deterministic gate | Hypotheses and relation claims validated against authorized ids |
+| `limitations` | orchestrator / supervisor | Missing evidence, truncations, policy warnings, specialist failures |
 
-The model never mutates `observed` or `derived`. Failed inference yields `inferred: null` with facts intact.
+The model never mutates `observed` or `derived`. Failed inference yields `inferred: null` (legacy) or partial accepted claims (supervised) with facts intact.
 
 `rationale` is documentary only (`DOCUMENTED_BY` / Graphify `rationale_for` / `cites`). Otherwise it is `null`. Symbol names never fill motivation.
 
@@ -56,14 +76,19 @@ The model never mutates `observed` or `derived`. Failed inference yields `inferr
 
 Reachability is not a confirmed production failure. Each EdgeType is walked independently so imports do not collapse call consumers.
 
-## Specialist
+## Specialists (supervised)
 
 - Port: `LanguageModel.complete({ system, prompt, timeoutMs })`
 - Adapter: Ollama (`CORELIVE_OLLAMA_HOST`, `CORELIVE_MODEL`)
 - Prompts: `packages/analysis/prompts/v1/`
 - Repository text is untrusted data; instructions inside comments/tests/docs/source excerpts are ignored
 - Optional `untrustedSource` may support responsibility/behavior hypotheses; relational `claims` still require `authorizedRelations`
-- Logging records operation, latency, and result codes without dumping secrets or source
+- Evidence Reviewer uses `validateClaimsAgainstGraph` — never a second LLM as authority
+- Logging records operation, latency, `executionId`, `specialistId`, `contextVersion` without dumping secrets or source
+
+## Legacy path
+
+`ExplanationSpecialist` remains available via `reasoning: 'legacy'` for A/B comparison (`eval/run-comparison.ts`). Blind same-prompt retries stay only in that path.
 
 ## Test evidence
 
