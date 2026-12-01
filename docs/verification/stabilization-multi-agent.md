@@ -78,4 +78,4 @@ Observed:
 
 ## 8. Commit SHA
 
-Recorded after commit in the delivery note.
+`0a33700abf44057f03713063a0f7f42c69cdd86e` (`0a33700`)
