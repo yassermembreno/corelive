@@ -200,6 +200,69 @@ describe('DeterministicPlanningStrategy review scheduling', () => {
     );
   });
 
+  it('prioritizes behavior revise over responsibility and motivation', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-priority',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push(
+      {
+        specialistId: 'dependency',
+        taskId: 'dep-initial',
+        status: 'completed',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'code',
+        taskId: 'code-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 10,
+        latencyMs: 1,
+      },
+    );
+    const ev = seed.authorizedIds.evidenceIds[0]!;
+    for (const [id, field] of [
+      ['code-motivation', 'motivation'],
+      ['code-responsibility', 'responsibility'],
+      ['code-behavior', 'behavior'],
+    ] as const) {
+      context.getMutable().hypotheses.push({
+        findingId: id,
+        finding: {
+          kind: 'hypothesis',
+          id,
+          field,
+          text: `hipótesis ${field} con detalle suficiente para revisión.`,
+          evidenceRefs: [ev],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'RevisionRequested',
+        specialistId: 'code',
+        contributionId: `c-${field}`,
+        history: [{ status: 'RevisionRequested', atVersion: 2 }],
+        reviewRounds: 1,
+        reviewFeedback: `fix-${field}`,
+      });
+    }
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+    expect(plan.tasks).toHaveLength(1);
+    expect(plan.tasks[0]?.targetFindingId).toBe('code-behavior');
+  });
+
   it('never co-schedules review_evidence with revise_finding', () => {
     const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
     const context = createReasoningContext({

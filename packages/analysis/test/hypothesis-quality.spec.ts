@@ -201,7 +201,9 @@ describe('hypothesis quality heuristics', () => {
       excerpt: null,
       peerTexts: [],
     });
-    expect(weakPart.status).toBe('RevisionRequested');
+    // Weak participation closes as Rejected (prefer null) — no LLM revise.
+    expect(weakPart.status).toBe('Rejected');
+    expect(weakPart.reasonCode).toBe('LOW_UTILITY');
 
     const goodPart = reviewer.review({
       text: 'Delega la normalización final en proxyaddr.compile con incertidumbre de contrato.',

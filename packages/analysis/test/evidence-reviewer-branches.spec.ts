@@ -230,9 +230,12 @@ describe('EvidenceReviewer branch coverage', () => {
     expect(decisions.find((d) => d.findingId === 'bad-prov')?.status).toBe(
       'Rejected',
     );
-    expect(contribution.limitations.some((l) => l.code === 'EVIDENCE_REJECTED')).toBe(
-      true,
-    );
+    expect(
+      contribution.limitations.some(
+        (l) =>
+          l.code === 'INVALID_EVIDENCE' || l.code === 'EVIDENCE_REJECTED',
+      ),
+    ).toBe(true);
   });
 
   it('covers hypothesis rejection and revision paths', async () => {

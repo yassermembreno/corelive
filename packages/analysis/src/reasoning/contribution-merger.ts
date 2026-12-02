@@ -29,9 +29,14 @@ export type MergeResult =
         | 'OBSERVED_FACTS_MUTATION'
         | 'INVALID_EVIDENCE'
         | 'DUPLICATE'
+        | 'UNCHANGED_REVISION'
         | 'CONTRADICTION'
         | 'REJECTED_REPLAY';
     };
+
+function normalizeHypothesisText(text: string): string {
+  return text.replace(/\s+/g, ' ').trim().toLowerCase();
+}
 
 function relationKey(f: RelationFinding): string {
   return `${f.subjectId}\0${f.predicate}\0${f.objectId}`;
@@ -325,6 +330,19 @@ export class ContributionMerger {
             : priorHypoIdx >= 0
               ? data.hypotheses[priorHypoIdx]
               : undefined;
+        if (
+          prior &&
+          prior.finding.kind === 'hypothesis' &&
+          finding.kind === 'hypothesis' &&
+          normalizeHypothesisText(prior.finding.text) ===
+            normalizeHypothesisText(finding.text)
+        ) {
+          return {
+            ok: false,
+            reason: `Unchanged revision text for ${finding.revisesId}`,
+            code: 'UNCHANGED_REVISION',
+          };
+        }
         if (prior) {
           const superseded = markSuperseded(
             prior,

@@ -9,9 +9,16 @@
 
 import type { SemanticFacts } from '../../tools/semantic-facts-extractor.js';
 
+export type ReviewReasonCode =
+  | 'INVALID_EVIDENCE'
+  | 'SEMANTIC_CONTRADICTION'
+  | 'LOW_UTILITY'
+  | 'INSUFFICIENT_COVERAGE';
+
 export type SemanticReviewDecision = {
   status: 'Accepted' | 'RevisionRequested' | 'Rejected';
   reason: string;
+  reasonCode?: ReviewReasonCode;
 };
 
 export type SemanticHypothesisReviewer = {
@@ -255,6 +262,7 @@ export function reviewFieldUtility(
       status: 'RevisionRequested',
       reason:
         'La hipótesis solo repite la existencia del parámetro o de la función; describa un propósito, condición, transformación o retorno observable.',
+      reasonCode: 'LOW_UTILITY',
     };
   }
 
@@ -268,6 +276,7 @@ export function reviewFieldUtility(
         status: 'RevisionRequested',
         reason:
           'responsibility debe describir el propósito observable (qué hace con la entrada), no el inventario de argumentos.',
+        reasonCode: 'LOW_UTILITY',
       };
     } else {
       // Purpose verb alone is not enough when multiple observable branches exist.
@@ -281,6 +290,7 @@ export function reviewFieldUtility(
           status: 'RevisionRequested',
           reason:
             'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.',
+          reasonCode: 'LOW_UTILITY',
         };
       }
     }
@@ -297,6 +307,7 @@ export function reviewFieldUtility(
           status: 'RevisionRequested',
           reason:
             'behavior debe explicar al menos una condición, transformación o retorno respaldado.',
+          reasonCode: 'LOW_UTILITY',
         };
       }
       return null;
@@ -310,6 +321,7 @@ export function reviewFieldUtility(
       status: 'RevisionRequested',
       reason:
         'behavior debe anclar al menos una condición, transformación o retorno presente en semanticFacts.',
+      reasonCode: 'LOW_UTILITY',
     };
   }
 
@@ -320,10 +332,12 @@ export function reviewFieldUtility(
           lower,
         )
       ) {
+        // Close without LLM revise: null is the correct representation.
         return {
-          status: 'RevisionRequested',
+          status: 'Rejected',
           reason:
             'participation debe aportar una interacción o relación respaldada; use null si no hay evidencia.',
+          reasonCode: 'LOW_UTILITY',
         };
       }
       return null;
@@ -342,9 +356,10 @@ export function reviewFieldUtility(
       );
     if (!hasCallAnchor && !hasRelationSignal) {
       return {
-        status: 'RevisionRequested',
+        status: 'Rejected',
         reason:
           'participation no aporta interacción o relación respaldada; use null si no existe evidencia.',
+        reasonCode: 'LOW_UTILITY',
       };
     }
   }
@@ -403,6 +418,7 @@ export function reviewAgainstSemanticFacts(
           return {
             status: 'RevisionRequested',
             reason: `No atribuya el tipo de parámetro (${hint}) al valor de retorno; contraste parameters vs returns en semanticFacts.`,
+            reasonCode: 'SEMANTIC_CONTRADICTION',
           };
         }
         if (
@@ -416,6 +432,7 @@ export function reviewAgainstSemanticFacts(
             status: 'RevisionRequested',
             reason:
               'El retorno delega a una llamada externa; no afirme un tipo de retorno fuerte sin incertidumbre o dependencia explícita.',
+            reasonCode: 'SEMANTIC_CONTRADICTION',
           };
         }
       }
@@ -457,6 +474,7 @@ export function reviewAgainstSemanticFacts(
         status: 'RevisionRequested',
         reason:
           'semanticFacts: no afirme un retorno booleano/número/cadena global; hay retornos mixtos incluyendo llamada externa — describa por rama sin inventar el tipo.',
+        reasonCode: 'SEMANTIC_CONTRADICTION',
       };
     }
     if (!mentionsBranches) {
@@ -464,6 +482,7 @@ export function reviewAgainstSemanticFacts(
         status: 'RevisionRequested',
         reason:
           'semanticFacts: no confunda tipos de entrada (parámetros) con el retorno; hay retornos mixtos incluyendo llamada externa — describa por rama.',
+        reasonCode: 'SEMANTIC_CONTRADICTION',
       };
     }
   }
@@ -496,6 +515,7 @@ export function reviewAgainstSemanticFacts(
       return {
         status: 'RevisionRequested',
         reason: `Retorno vía llamada externa (${facts.returns.find((r) => r.kind === 'external_call')?.callee ?? 'unknown'}); exija incertidumbre o dependencia explícita.`,
+        reasonCode: 'SEMANTIC_CONTRADICTION',
       };
     }
   }
@@ -511,6 +531,7 @@ export function reviewAgainstSemanticFacts(
       return {
         status: 'RevisionRequested',
         reason: `Hay ${branchCount} ramas observables en semanticFacts; evite absolutos ("siempre"/"debe ser") sin cobertura parcial de ramas.`,
+        reasonCode: 'SEMANTIC_CONTRADICTION',
       };
     }
   }
@@ -526,6 +547,7 @@ export function reviewAgainstSemanticFacts(
       status: 'RevisionRequested',
       reason:
         'Afirmación total de retorno incompatible con múltiples ramas; describa el retorno por rama.',
+      reasonCode: 'SEMANTIC_CONTRADICTION',
     };
   }
 
@@ -549,6 +571,7 @@ export class DeterministicSemanticReviewer implements SemanticHypothesisReviewer
         status: 'RevisionRequested',
         reason:
           'Explicación funcional trivial o demasiado genérica; describa entradas, ramas y retornos observables en la evidencia.',
+        reasonCode: 'LOW_UTILITY',
       };
     }
     if (isExcerptEcho(input.text, input.excerpt)) {
@@ -556,6 +579,7 @@ export class DeterministicSemanticReviewer implements SemanticHypothesisReviewer
         status: 'RevisionRequested',
         reason:
           'La hipótesis solo repite un fragmento de código; interprete el comportamiento con parámetros, condiciones y retornos.',
+        reasonCode: 'LOW_UTILITY',
       };
     }
     const peer = contradictsPeers(input.text, input.peerTexts);
@@ -563,6 +587,7 @@ export class DeterministicSemanticReviewer implements SemanticHypothesisReviewer
       return {
         status: 'RevisionRequested',
         reason: peer,
+        reasonCode: 'SEMANTIC_CONTRADICTION',
       };
     }
 
@@ -604,6 +629,7 @@ export class DeterministicSemanticReviewer implements SemanticHypothesisReviewer
           status: 'RevisionRequested',
           reason:
             'Cada consecuencia debe nombrar el componente candidato a revisión, la justificación estructural y la incertidumbre (no repetir la explicación funcional).',
+          reasonCode: 'LOW_UTILITY',
         };
       }
     }

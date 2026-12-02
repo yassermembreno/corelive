@@ -7,10 +7,13 @@ export {
   applyReviewDecision,
   createLedgerEntry,
   entriesNeedingRevision,
+  isParticipationNullFeedback,
   markRevised,
   markSuperseded,
   markUnderReview,
   publishableEntries,
+  rejectLedgerEntry,
+  reviseFieldPriority,
   type LedgerOptions,
   type ReviewDecision,
 } from './reasoning-ledger.js';

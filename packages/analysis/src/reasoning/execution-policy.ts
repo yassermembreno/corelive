@@ -3,7 +3,9 @@ import { createHash } from 'node:crypto';
 import type { AnalysisLimits } from '../contracts/limits.js';
 import {
   entriesNeedingRevision,
+  isParticipationNullFeedback,
   publishableEntries,
+  reviseFieldPriority,
 } from './reasoning-ledger.js';
 import type {
   Capability,
@@ -256,7 +258,27 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
     const needingRevision = entriesNeedingRevision(
       [...context.claims, ...context.hypotheses],
       limits.maxReviewRounds,
-    );
+    )
+      .filter((entry) => {
+        // participation + "use null" feedback: close deterministically (supervisor),
+        // never spend an LLM revise.
+        if (
+          entry.finding.kind === 'hypothesis' &&
+          entry.finding.field === 'participation' &&
+          isParticipationNullFeedback(entry.reviewFeedback)
+        ) {
+          return false;
+        }
+        return true;
+      })
+      .slice()
+      .sort((a, b) => {
+        const fa =
+          a.finding.kind === 'hypothesis' ? a.finding.field : undefined;
+        const fb =
+          b.finding.kind === 'hypothesis' ? b.finding.field : undefined;
+        return reviseFieldPriority(fa) - reviseFieldPriority(fb);
+      });
 
     // Collect at most one executable revise_finding for this wave.
     const reviseTasks: SpecialistTask[] = [];

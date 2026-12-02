@@ -18,6 +18,12 @@ export type AnalysisLogEvent = {
   revisionRound?: number;
   reviewRounds?: number;
   reviewStatus?: 'Accepted' | 'RevisionRequested' | 'Rejected';
+  /** Machine-readable review/rejection category (debug). */
+  reasonCode?:
+    | 'INVALID_EVIDENCE'
+    | 'SEMANTIC_CONTRADICTION'
+    | 'LOW_UTILITY'
+    | 'INSUFFICIENT_COVERAGE';
   /** Short review reason — never source excerpts or prompts. */
   reason?: string;
   reviewFeedbackHash?: string;

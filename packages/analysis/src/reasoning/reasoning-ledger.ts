@@ -220,3 +220,73 @@ export function entriesNeedingRevision(
       e.reviewRounds <= maxReviewRounds,
   );
 }
+
+/**
+ * Close a finding as Rejected from any non-terminal status (including
+ * RevisionRequested). Used for participation-null close and failed revises.
+ */
+export function rejectLedgerEntry(
+  entry: LedgerEntry,
+  input: { reason: string; reviewerId: string; atVersion: number },
+): LedgerEntry {
+  if (
+    entry.status === 'Rejected' ||
+    entry.status === 'Superseded' ||
+    entry.status === 'Accepted'
+  ) {
+    return entry;
+  }
+  return {
+    ...entry,
+    status: 'Rejected',
+    reviewFeedback: input.reason,
+    history: [
+      ...entry.history,
+      {
+        status: 'Rejected',
+        atVersion: input.atVersion,
+        reason: input.reason,
+        reviewerId: input.reviewerId,
+      },
+    ],
+  };
+}
+
+/** True when reviewer feedback asks to clear participation via null. */
+export function isParticipationNullFeedback(feedback: string | undefined): boolean {
+  if (!feedback) return false;
+  const lower = feedback.toLowerCase();
+  if (lower.includes('use null') || lower.includes('use null si')) return true;
+  if (
+    lower.includes('null') &&
+    (lower.includes('participat') ||
+      lower.includes('no aporta') ||
+      lower.includes('no existe evidencia') ||
+      lower.includes('si no hay evidencia'))
+  ) {
+    return true;
+  }
+  // Quality reviewer often rejects weak participation without the word "null".
+  return (
+    lower.includes('participat') &&
+    (lower.includes('no aporta') || lower.includes('si no hay evidencia'))
+  );
+}
+
+/** Field priority for scheduling a single revise per wave (lower = sooner). */
+export function reviseFieldPriority(field: string | undefined): number {
+  switch (field) {
+    case 'behavior':
+      return 0;
+    case 'responsibility':
+      return 1;
+    case 'consequence':
+      return 2;
+    case 'motivation':
+      return 3;
+    case 'participation':
+      return 4;
+    default:
+      return 5;
+  }
+}

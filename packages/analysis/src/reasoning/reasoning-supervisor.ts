@@ -12,6 +12,10 @@ import {
   type PlanningStrategy,
 } from './execution-policy.js';
 import {
+  isParticipationNullFeedback,
+  rejectLedgerEntry,
+} from './reasoning-ledger.js';
+import {
   applyReviewDecisionsToContext,
   parseReviewDecisions,
 } from './specialists/evidence-reviewer.js';
@@ -160,11 +164,18 @@ export class ReasoningSupervisor {
           break;
         }
 
+        // Close participation rows that should be null without spending LLM.
+        this.closeParticipationNullFindings(context);
+
         if (tracker.isExhausted()) {
-          context.getMutable().executionState.finishReason = 'budget_exhausted';
-          limitations.push({
-            code: 'BUDGET_EXHAUSTED',
-            message: 'Model call or token budget exhausted',
+          await this.finishWithBudgetExhausted({
+            context,
+            registry,
+            limits,
+            logger,
+            operation,
+            signal: combinedSignal,
+            limitations,
           });
           break;
         }
@@ -182,23 +193,43 @@ export class ReasoningSupervisor {
         });
 
         if (plan.done || plan.tasks.length === 0) {
+          if (plan.reason === 'budget_exhausted') {
+            await this.finishWithBudgetExhausted({
+              context,
+              registry,
+              limits,
+              logger,
+              operation,
+              signal: combinedSignal,
+              limitations,
+            });
+            break;
+          }
+          if (plan.reason === 'pending_review') {
+            const reviewed = await this.runFinalDeterministicReview({
+              context,
+              registry,
+              limits,
+              logger,
+              operation,
+              signal: combinedSignal,
+            });
+            if (reviewed) {
+              context.getMutable().executionState.finishReason = 'complete';
+            } else {
+              context.getMutable().executionState.finishReason = 'pending_review';
+              limitations.push({
+                code: 'PENDING_REVIEW',
+                message:
+                  'Findings remain unreviewed; report will omit unpublished proposals',
+              });
+            }
+            break;
+          }
           const reason =
             plan.reason === 'planned' ? 'complete' : plan.reason;
           context.getMutable().executionState.finishReason =
             reason as SupervisorFinishReason;
-          if (plan.reason === 'budget_exhausted') {
-            limitations.push({
-              code: 'BUDGET_EXHAUSTED',
-              message: 'Model call or token budget exhausted',
-            });
-          }
-          if (plan.reason === 'pending_review') {
-            limitations.push({
-              code: 'PENDING_REVIEW',
-              message:
-                'Findings remain unreviewed; report will omit unpublished proposals',
-            });
-          }
           break;
         }
 
@@ -208,13 +239,17 @@ export class ReasoningSupervisor {
           break;
         }
 
-        // Reserve LLM capacity before launching parallel work.
+        // Prefer non-LLM review when LLM budget cannot fit revise/code tasks.
         ready = this.fitWaveToBudget(ready, tracker, noModel);
         if (ready.length === 0) {
-          context.getMutable().executionState.finishReason = 'budget_exhausted';
-          limitations.push({
-            code: 'BUDGET_EXHAUSTED',
-            message: 'Insufficient remaining model-call budget for next wave',
+          await this.finishWithBudgetExhausted({
+            context,
+            registry,
+            limits,
+            logger,
+            operation,
+            signal: combinedSignal,
+            limitations,
           });
           break;
         }
@@ -272,10 +307,6 @@ export class ReasoningSupervisor {
           }
           // Unused reserved LLM slots are released at end of wave.
 
-          if (task.kind === 'revise_finding') {
-            metrics.revisionAttempts += 1;
-          }
-
           if (error || !contribution) {
             limitations.push({
               code: 'SPECIALIST_FAILED',
@@ -302,6 +333,39 @@ export class ReasoningSupervisor {
               reviewRounds: this.reviewRoundsFor(task, context),
             });
             context.getMutable().executionState.completedTaskKeys.push(failKey);
+            if (task.kind === 'revise_finding' && task.targetFindingId) {
+              this.closeFailedReviseTarget(
+                context,
+                task.targetFindingId,
+                error ?? 'revise specialist failed',
+              );
+            }
+            continue;
+          }
+
+          if (
+            task.kind === 'revise_finding' &&
+            (contribution.execution.status === 'invalid' ||
+              contribution.findings.length === 0)
+          ) {
+            const failKey = taskIdempotencyKey({
+              specialistId: specialist.id,
+              taskId: task.taskId,
+              basedOnVersion: contextVersion,
+              feedback: task.feedback,
+              reviewRounds: this.reviewRoundsFor(task, context),
+            });
+            context.getMutable().executionState.completedTaskKeys.push(failKey);
+            if (task.targetFindingId) {
+              this.closeFailedReviseTarget(
+                context,
+                task.targetFindingId,
+                contribution.execution.status === 'invalid'
+                  ? 'Revise contribution invalid or empty'
+                  : 'Revise produced no replacement findings',
+              );
+            }
+            metrics.mergeRejected += 1;
             continue;
           }
 
@@ -337,6 +401,8 @@ export class ReasoningSupervisor {
                   entry?.finding.kind === 'hypothesis'
                     ? entry.finding.field
                     : undefined;
+                const historyReason =
+                  entry?.history[entry.history.length - 1]?.reason;
                 logger?.log({
                   operation: operation === 'query' ? 'explain' : operation,
                   latencyMs: 0,
@@ -346,8 +412,13 @@ export class ReasoningSupervisor {
                   taskId: task.taskId,
                   findingId: d.findingId,
                   field: d.field ?? fieldFromFinding,
-                  reviewStatus: entry?.status ?? d.status,
-                  reason: d.reason.slice(0, 200),
+                  reviewStatus: d.status,
+                  reason: (
+                    entry?.status === 'Rejected' && historyReason
+                      ? historyReason
+                      : d.reason
+                  ).slice(0, 200),
+                  reasonCode: d.reasonCode,
                   reviewRounds: entry?.reviewRounds,
                   contextVersion: reviewedAt,
                 });
@@ -387,6 +458,13 @@ export class ReasoningSupervisor {
             if (merged.code === 'VERSION_CONFLICT') {
               metrics.mergeConflicts += 1;
             }
+            if (
+              task.kind === 'revise_finding' &&
+              (merged.code === 'DUPLICATE' ||
+                merged.code === 'UNCHANGED_REVISION')
+            ) {
+              metrics.duplicateRevisionsAvoided += 1;
+            }
             limitations.push({
               code: 'MERGE_REJECTED',
               message: `${merged.code}: ${merged.reason}`,
@@ -415,7 +493,9 @@ export class ReasoningSupervisor {
                 : undefined,
               message: `${merged.code}: ${merged.reason}`.slice(0, 120),
             });
-            if (task.kind !== 'revise_finding') {
+            // Version conflicts may retry after rebase; do not consume the key
+            // or close the target. Unchanged/empty/duplicate revises do.
+            if (merged.code !== 'VERSION_CONFLICT') {
               const key = taskIdempotencyKey({
                 specialistId: specialist.id,
                 taskId: task.taskId,
@@ -424,8 +504,13 @@ export class ReasoningSupervisor {
                 reviewRounds: this.reviewRoundsFor(task, context),
               });
               context.getMutable().executionState.completedTaskKeys.push(key);
-            } else {
-              metrics.duplicateRevisionsAvoided += 0;
+              if (task.kind === 'revise_finding' && task.targetFindingId) {
+                this.closeFailedReviseTarget(
+                  context,
+                  task.targetFindingId,
+                  `${merged.code}: ${merged.reason}`,
+                );
+              }
             }
             continue;
           }
@@ -438,6 +523,14 @@ export class ReasoningSupervisor {
             reviewRounds: this.reviewRoundsFor(task, context),
           });
           context.getMutable().executionState.completedTaskKeys.push(key);
+
+          if (
+            task.kind === 'revise_finding' &&
+            contribution.execution.status === 'ok' &&
+            merged.acceptedFindingIds.length > 0
+          ) {
+            metrics.revisionAttempts += 1;
+          }
 
           logger?.log({
             operation: operation === 'query' ? 'explain' : operation,
@@ -506,6 +599,172 @@ export class ReasoningSupervisor {
       limitations,
       metrics,
     };
+  }
+
+  private hasUnreviewedFindings(context: SharedReasoningContext): boolean {
+    return [...context.getMutable().claims, ...context.getMutable().hypotheses].some(
+      (e) =>
+        e.status === 'Proposed' ||
+        e.status === 'Revised' ||
+        e.status === 'UnderReview',
+    );
+  }
+
+  private closeParticipationNullFindings(
+    context: SharedReasoningContext,
+  ): void {
+    const data = context.getMutable();
+    const atVersion = data.contextVersion;
+    data.hypotheses = data.hypotheses.map((entry) => {
+      if (
+        entry.status === 'RevisionRequested' &&
+        entry.finding.kind === 'hypothesis' &&
+        entry.finding.field === 'participation' &&
+        isParticipationNullFeedback(entry.reviewFeedback)
+      ) {
+        return rejectLedgerEntry(entry, {
+          reason:
+            entry.reviewFeedback ??
+            'participation cleared (null); no revise required',
+          reviewerId: 'execution-policy',
+          atVersion,
+        });
+      }
+      return entry;
+    });
+  }
+
+  private closeFailedReviseTarget(
+    context: SharedReasoningContext,
+    findingId: string,
+    reason: string,
+  ): void {
+    const data = context.getMutable();
+    const idx = data.hypotheses.findIndex((h) => h.findingId === findingId);
+    if (idx < 0) return;
+    data.hypotheses[idx] = rejectLedgerEntry(data.hypotheses[idx]!, {
+      reason: `Failed revise: ${reason}`.slice(0, 200),
+      reviewerId: 'reasoning-supervisor',
+      atVersion: data.contextVersion,
+    });
+  }
+
+  private async finishWithBudgetExhausted(input: {
+    context: SharedReasoningContext;
+    registry: SpecialistRegistry;
+    limits: AnalysisLimits;
+    logger?: AnalysisLogger;
+    operation: PlanningOperation;
+    signal: AbortSignal;
+    limitations: Array<{ code: string; message: string }>;
+  }): Promise<void> {
+    if (this.hasUnreviewedFindings(input.context)) {
+      await this.runFinalDeterministicReview(input);
+    }
+    input.context.getMutable().executionState.finishReason = 'budget_exhausted';
+    if (!input.limitations.some((l) => l.code === 'BUDGET_EXHAUSTED')) {
+      input.limitations.push({
+        code: 'BUDGET_EXHAUSTED',
+        message: 'Model call or token budget exhausted',
+      });
+    }
+  }
+
+  /**
+   * Run one deterministic Evidence Reviewer pass with zero LLM budget spend.
+   * Returns true when a review contribution was applied.
+   */
+  private async runFinalDeterministicReview(input: {
+    context: SharedReasoningContext;
+    registry: SpecialistRegistry;
+    limits: AnalysisLimits;
+    logger?: AnalysisLogger;
+    operation: PlanningOperation;
+    signal: AbortSignal;
+  }): Promise<boolean> {
+    if (!this.hasUnreviewedFindings(input.context)) return false;
+    const taskId = `review-final-budget-v${input.context.contextVersion}`;
+    const already = input.context
+      .getMutable()
+      .executionState.specialists.some(
+        (s) =>
+          s.taskId === taskId &&
+          (s.status === 'completed' || s.status === 'failed'),
+      );
+    if (already) return false;
+
+    const task: SpecialistTask = {
+      taskId,
+      kind: 'review_evidence',
+      requiredCapabilities: ['evidence_review'],
+      dependsOn: [],
+    };
+    const item = await this.runTask({
+      task,
+      context: input.context,
+      registry: input.registry,
+      limits: input.limits,
+      logger: input.logger,
+      operation: input.operation,
+      signal: input.signal,
+    });
+    if (!item?.contribution || item.error) {
+      this.recordSpecialist(input.context, {
+        specialistId: item?.specialist.id ?? 'evidence-reviewer',
+        taskId,
+        status: 'failed',
+        error: item?.error ?? 'no contribution',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 0,
+      });
+      return false;
+    }
+
+    this.recordSpecialist(input.context, {
+      specialistId: item.specialist.id,
+      taskId,
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: item.contribution.execution.latencyMs,
+    });
+
+    const decisions = parseReviewDecisions(item.contribution);
+    const data = input.context.getMutable();
+    const reviewedAt = data.contextVersion;
+    const applied = applyReviewDecisionsToContext(
+      data.claims,
+      data.hypotheses,
+      decisions,
+      item.specialist.id,
+      reviewedAt,
+      input.limits.maxReviewRounds,
+    );
+    data.claims = applied.claims;
+    data.hypotheses = applied.hypotheses;
+    input.context.markReviewed(reviewedAt);
+
+    if (process.env.CORELIVE_ANALYSIS_DEBUG === '1' && input.logger) {
+      for (const d of decisions) {
+        input.logger.log({
+          operation:
+            input.operation === 'query' ? 'explain' : input.operation,
+          latencyMs: 0,
+          result: 'ok',
+          executionId: input.context.executionId,
+          specialistId: item.specialist.id,
+          taskId,
+          findingId: d.findingId,
+          field: d.field,
+          reviewStatus: d.status,
+          reason: d.reason.slice(0, 200),
+          reasonCode: d.reasonCode,
+          contextVersion: reviewedAt,
+        });
+      }
+    }
+    return true;
   }
 
   /**

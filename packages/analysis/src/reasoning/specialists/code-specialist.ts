@@ -131,7 +131,7 @@ export class CodeSpecialist implements Specialist {
       }
 
       const excerpt = seed.untrustedSource?.content ?? null;
-      const findings = this.hypothesesFromRaw(
+      let findings = this.hypothesesFromRaw(
         raw,
         task,
         seed.authorizedIds.evidenceIds,
@@ -139,6 +139,38 @@ export class CodeSpecialist implements Specialist {
         excerpt,
         seed.semanticFacts ?? null,
       );
+
+      // Identical revise text is not a useful substitution.
+      if (
+        task.kind === 'revise_finding' &&
+        priorText?.finding.kind === 'hypothesis'
+      ) {
+        const priorNorm = priorText.finding.text
+          .replace(/\s+/g, ' ')
+          .trim()
+          .toLowerCase();
+        findings = findings.filter((f) => {
+          if (f.kind !== 'hypothesis') return true;
+          const next = f.text.replace(/\s+/g, ' ').trim().toLowerCase();
+          return next !== priorNorm;
+        });
+      }
+
+      const empty =
+        findings.length === 0
+          ? [
+              {
+                code:
+                  task.kind === 'revise_finding'
+                    ? 'CODE_SPECIALIST_UNCHANGED'
+                    : 'CODE_SPECIALIST_EMPTY',
+                message:
+                  task.kind === 'revise_finding'
+                    ? 'Revise produced empty or unchanged hypothesis text'
+                    : 'No valid functional hypotheses extracted',
+              },
+            ]
+          : [];
 
       return {
         contributionId: randomUUID(),
@@ -149,15 +181,7 @@ export class CodeSpecialist implements Specialist {
         findings,
         evidenceRefs: [],
         openQuestions: [],
-        limitations:
-          findings.length === 0
-            ? [
-                {
-                  code: 'CODE_SPECIALIST_EMPTY',
-                  message: 'No valid functional hypotheses extracted',
-                },
-              ]
-            : [],
+        limitations: empty,
         execution: {
           status: findings.length > 0 ? 'ok' : 'invalid',
           latencyMs: Date.now() - started,
