@@ -13,7 +13,13 @@ export type AnalysisLogEvent = {
   contextVersion?: number;
   taskId?: string;
   findingId?: string;
+  /** Hypothesis field when logging a review decision (debug). */
+  field?: string;
   revisionRound?: number;
+  reviewRounds?: number;
+  reviewStatus?: 'Accepted' | 'RevisionRequested' | 'Rejected';
+  /** Short review reason — never source excerpts or prompts. */
+  reason?: string;
   reviewFeedbackHash?: string;
   modelCalls?: number;
   /** Specialist execution outcome (distinct from merge). */

@@ -321,9 +321,37 @@ export class ReasoningSupervisor {
             data.hypotheses = applied.hypotheses;
             context.markReviewed(reviewedAt);
 
+            const debugReviews =
+              process.env.CORELIVE_ANALYSIS_DEBUG === '1';
             for (const d of decisions) {
               if (d.status === 'Accepted') metrics.acceptedFindings += 1;
               if (d.status === 'Rejected') metrics.rejectedFindings += 1;
+              if (debugReviews) {
+                const matches = [...data.claims, ...data.hypotheses].filter(
+                  (e) => e.findingId === d.findingId,
+                );
+                const entry =
+                  matches.find((e) => e.status !== 'Superseded') ??
+                  matches[matches.length - 1];
+                const fieldFromFinding =
+                  entry?.finding.kind === 'hypothesis'
+                    ? entry.finding.field
+                    : undefined;
+                logger?.log({
+                  operation: operation === 'query' ? 'explain' : operation,
+                  latencyMs: 0,
+                  result: 'ok',
+                  executionId: context.executionId,
+                  specialistId: specialist.id,
+                  taskId: task.taskId,
+                  findingId: d.findingId,
+                  field: d.field ?? fieldFromFinding,
+                  reviewStatus: entry?.status ?? d.status,
+                  reason: d.reason.slice(0, 200),
+                  reviewRounds: entry?.reviewRounds,
+                  contextVersion: reviewedAt,
+                });
+              }
             }
 
             const unresolved = [
@@ -533,14 +561,13 @@ export class ReasoningSupervisor {
     const ready = tasks.filter((t) =>
       t.dependsOn.every((dep) => completedTaskIds.has(dep)),
     );
-    // Serialize revise_finding: at most one per wave so Impact does not fan
-    // out N parallel model calls on the same frozen contextVersion.
+    // Defense: never run Evidence Reviewer alongside revise_finding, and at
+    // most one dependent revision per wave (avoid stale-context parallel work).
     const revises = ready.filter((t) => t.kind === 'revise_finding');
-    const nonRevises = ready.filter((t) => t.kind !== 'revise_finding');
-    if (revises.length <= 1) {
-      return ready;
+    if (revises.length > 0) {
+      return [revises[0]!];
     }
-    return [...nonRevises, revises[0]!];
+    return ready.filter((t) => t.kind !== 'revise_finding');
   }
 
   private async runTask(input: {

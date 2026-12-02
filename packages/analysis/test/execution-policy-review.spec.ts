@@ -81,14 +81,24 @@ describe('DeterministicPlanningStrategy review scheduling', () => {
       analysisSeed: seed,
       budget: resolveLimits(),
     });
-    context.getMutable().executionState.specialists.push({
-      specialistId: 'dependency',
-      taskId: 'dep-initial',
-      status: 'completed',
-      modelCalls: 0,
-      estimatedTokens: 0,
-      latencyMs: 1,
-    });
+    context.getMutable().executionState.specialists.push(
+      {
+        specialistId: 'dependency',
+        taskId: 'dep-initial',
+        status: 'completed',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'code',
+        taskId: 'code-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 10,
+        latencyMs: 1,
+      },
+    );
 
     context.getMutable().hypotheses.push({
       findingId: 'revise-me',
@@ -133,14 +143,24 @@ describe('DeterministicPlanningStrategy review scheduling', () => {
       analysisSeed: seed,
       budget: resolveLimits(),
     });
-    context.getMutable().executionState.specialists.push({
-      specialistId: 'dependency',
-      taskId: 'dep-initial',
-      status: 'completed',
-      modelCalls: 0,
-      estimatedTokens: 0,
-      latencyMs: 1,
-    });
+    context.getMutable().executionState.specialists.push(
+      {
+        specialistId: 'dependency',
+        taskId: 'dep-initial',
+        status: 'completed',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'code',
+        taskId: 'code-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 10,
+        latencyMs: 1,
+      },
+    );
     context.getMutable().hypotheses.push({
       findingId: 'revise-done',
       finding: {
@@ -178,6 +198,143 @@ describe('DeterministicPlanningStrategy review scheduling', () => {
     expect(plan.tasks.some((t) => t.targetFindingId === 'revise-done')).toBe(
       false,
     );
+  });
+
+  it('never co-schedules review_evidence with revise_finding', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-mutex',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'code',
+      taskId: 'code-initial',
+      status: 'completed',
+      modelCalls: 1,
+      estimatedTokens: 10,
+      latencyMs: 1,
+    });
+    context.getMutable().reviewedContextVersion = 0;
+    context.getMutable().hypotheses.push(
+      {
+        findingId: 'needs-review',
+        finding: {
+          kind: 'hypothesis',
+          id: 'needs-review',
+          field: 'behavior',
+          text: 'Hipótesis propuesta que aún requiere revisión de evidencia.',
+          evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'Proposed',
+        specialistId: 'code',
+        contributionId: 'c-prop',
+        history: [{ status: 'Proposed', atVersion: 2 }],
+        reviewRounds: 0,
+      },
+      {
+        findingId: 'revise-me',
+        finding: {
+          kind: 'hypothesis',
+          id: 'revise-me',
+          field: 'responsibility',
+          text: 'Hipótesis a corregir con detalle suficiente para no ser trivial.',
+          evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'RevisionRequested',
+        specialistId: 'code',
+        contributionId: 'c-rev',
+        history: [{ status: 'RevisionRequested', atVersion: 2 }],
+        reviewRounds: 1,
+        reviewFeedback: 'añade condiciones',
+      },
+    );
+
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+
+    expect(
+      plan.tasks.some((t) => t.kind === 'review_evidence') &&
+        plan.tasks.some((t) => t.kind === 'revise_finding'),
+    ).toBe(false);
+    expect(plan.tasks.filter((t) => t.kind === 'revise_finding')).toHaveLength(
+      1,
+    );
+    expect(plan.tasks.some((t) => t.kind === 'review_evidence')).toBe(false);
+  });
+
+  it('schedules only evidence review when no executable revises remain', () => {
+    const { observedFacts, evidenceRegistry, seed } = buildSeedFromFixture();
+    const context = createReasoningContext({
+      executionId: 'plan-review-only',
+      snapshotId: 'snap',
+      observedFacts,
+      evidenceRegistry,
+      analysisSeed: seed,
+      budget: resolveLimits(),
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'dependency',
+      taskId: 'dep-initial',
+      status: 'completed',
+      modelCalls: 0,
+      estimatedTokens: 0,
+      latencyMs: 1,
+    });
+    context.getMutable().executionState.specialists.push({
+      specialistId: 'code',
+      taskId: 'code-initial',
+      status: 'completed',
+      modelCalls: 1,
+      estimatedTokens: 10,
+      latencyMs: 1,
+    });
+    context.getMutable().reviewedContextVersion = 0;
+    context.getMutable().hypotheses.push({
+      findingId: 'revised-pending',
+      finding: {
+        kind: 'hypothesis',
+        id: 'revised-pending',
+        field: 'behavior',
+        text: 'Hipótesis revisada pendiente de nueva pasada del revisor.',
+        evidenceRefs: [seed.authorizedIds.evidenceIds[0]!],
+        epistemicStatus: 'hypothesis',
+      },
+      status: 'Revised',
+      specialistId: 'code',
+      contributionId: 'c-revised',
+      history: [{ status: 'Revised', atVersion: 3 }],
+      reviewRounds: 1,
+    });
+
+    const plan = new DeterministicPlanningStrategy().plan({
+      operation: 'explain',
+      noModel: false,
+      context: context.view(),
+      availableCapabilities: ['dependency', 'code', 'evidence_review'],
+      limits: resolveLimits(),
+    });
+
+    expect(plan.tasks.some((t) => t.kind === 'review_evidence')).toBe(true);
+    expect(plan.tasks.some((t) => t.kind === 'revise_finding')).toBe(false);
   });
 
   it('returns no_runnable_tasks when nothing remains to do', () => {

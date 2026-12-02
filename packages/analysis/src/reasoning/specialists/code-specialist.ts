@@ -200,6 +200,16 @@ export class CodeSpecialist implements Specialist {
       value: unknown,
       idSuffix: string,
     ) => {
+      const findingId = `code-${idSuffix}`;
+      // On revise_finding, only emit the targeted field — attaching revisesId of
+      // the target to sibling fields would supersede the wrong ledger row.
+      if (
+        task.kind === 'revise_finding' &&
+        task.targetFindingId != null &&
+        task.targetFindingId !== findingId
+      ) {
+        return;
+      }
       // Explicit null is intentional (e.g. participation: null).
       if (value === null || value === undefined) return;
       if (typeof value !== 'object' || Array.isArray(value)) return;
@@ -217,7 +227,7 @@ export class CodeSpecialist implements Specialist {
         : [];
       findings.push({
         kind: 'hypothesis',
-        id: `code-${idSuffix}`,
+        id: findingId,
         field,
         text,
         evidenceRefs: refs,

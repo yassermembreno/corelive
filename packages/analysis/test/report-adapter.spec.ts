@@ -6,6 +6,7 @@ import { resolveLimits } from '../src/contracts/limits.js';
 import {
   adaptContextToInferred,
   assessSemanticCoverage,
+  listUncoveredSemanticAnchors,
 } from '../src/reasoning/report-adapter.js';
 import type { SemanticFacts } from '../src/tools/semantic-facts-extractor.js';
 import { createReasoningContext } from '../src/reasoning/shared-reasoning-context.js';
@@ -312,12 +313,15 @@ describe('adaptContextToInferred', () => {
       facts,
     );
     expect(thin?.code).toBe('INSUFFICIENT_COVERAGE');
+    expect(thin?.message).toMatch(/Anclas AST no cubiertas/);
+    expect(thin?.message).toMatch(/typeof val === 'function'/);
 
     const onlyExternal = assessSemanticCoverage(
       ['Llamar a la función proxyaddr.compile con el valor de entrada.'],
       facts,
     );
     expect(onlyExternal?.code).toBe('INSUFFICIENT_COVERAGE');
+    expect(onlyExternal?.message).toMatch(/Anclas AST no cubiertas/);
 
     const covered = assessSemanticCoverage(
       [
@@ -326,5 +330,130 @@ describe('adaptContextToInferred', () => {
       facts,
     );
     expect(covered).toBeNull();
+  });
+
+  it('lists uncovered AST anchors across branches, returns, transforms, and calls', () => {
+    const facts: SemanticFacts = {
+      symbolId: 'n',
+      sourceRange: { filePath: 'f.js', startLine: 1 },
+      parameters: [],
+      branches: [
+        {
+          kind: 'else',
+          conditionText: 'keepGoing',
+          startLine: 1,
+          endLine: 1,
+        },
+        {
+          kind: 'case',
+          conditionText: 'ignoredCase',
+          startLine: 1,
+          endLine: 1,
+        },
+        {
+          kind: 'if',
+          conditionText: '',
+          startLine: 2,
+          endLine: 2,
+        },
+        {
+          kind: 'if',
+          conditionText: "typeof x === 'string'",
+          startLine: 3,
+          endLine: 3,
+        },
+        {
+          kind: 'if',
+          conditionText: "typeof x === 'number'",
+          startLine: 4,
+          endLine: 4,
+        },
+        {
+          kind: 'ternary',
+          conditionText: 'flag === true',
+          startLine: 5,
+          endLine: 5,
+        },
+        {
+          kind: 'switch',
+          conditionText: "typeof x === 'function'",
+          startLine: 6,
+          endLine: 6,
+        },
+      ],
+      returns: [
+        {
+          kind: 'identifier',
+          text: 'x',
+          startLine: 3,
+          endLine: 3,
+        },
+        {
+          kind: 'literal',
+          text: 'someLiteralValue',
+          startLine: 4,
+          endLine: 4,
+        },
+        {
+          kind: 'external_call',
+          text: 'helper.run(x)',
+          callee: 'helper.run',
+          startLine: 7,
+          endLine: 7,
+        },
+      ],
+      calls: [
+        {
+          callee: 'helper.run',
+          argumentTexts: ['x'],
+          startLine: 7,
+          endLine: 7,
+        },
+        {
+          callee: 'other.fn',
+          argumentTexts: [],
+          startLine: 8,
+          endLine: 8,
+        },
+      ],
+      transformations: [
+        {
+          target: 'x',
+          expressionText: "x.split(',').map(function (v) { return v.trim() })",
+          startLine: 9,
+          endLine: 9,
+        },
+        {
+          target: 'y',
+          expressionText: 'y.toUpperCase()',
+          startLine: 10,
+          endLine: 10,
+        },
+      ],
+      limitations: [],
+    };
+
+    const softCovered = listUncoveredSemanticAnchors(
+      [
+        "typeof x === 'string'; typeof number; typeof function; true; helper.run; split y coma; trim",
+      ],
+      facts,
+    );
+    expect(softCovered.some((m) => m.startsWith('rama: typeof x === \'number\''))).toBe(
+      false,
+    );
+    expect(softCovered.some((m) => m.includes('helper.run'))).toBe(false);
+    expect(softCovered.some((m) => m.startsWith('call: other.fn'))).toBe(true);
+    expect(softCovered.some((m) => m.startsWith('transform: y.touppercase'))).toBe(
+      true,
+    );
+    expect(softCovered.some((m) => m.includes('someliteralvalue'))).toBe(true);
+
+    const gap = assessSemanticCoverage(
+      ['Se menciona helper.run sin ramas observables.'],
+      facts,
+    );
+    expect(gap?.code).toBe('INSUFFICIENT_COVERAGE');
+    expect(gap?.message).toMatch(/Anclas AST no cubiertas/);
   });
 });

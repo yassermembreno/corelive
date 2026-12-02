@@ -99,6 +99,7 @@ export class EvidenceReviewer implements Specialist {
       findingId: string;
       status: 'Accepted' | 'RevisionRequested' | 'Rejected';
       reason: string;
+      field?: string;
     }> = [];
 
     const reviewable = [
@@ -167,6 +168,7 @@ export class EvidenceReviewer implements Specialist {
     findingId: string;
     status: 'Accepted' | 'RevisionRequested' | 'Rejected';
     reason: string;
+    field?: string;
   } {
     const finding = entry.finding as RelationFinding;
     const claim = relationFindingToClaim(finding);
@@ -250,6 +252,7 @@ export class EvidenceReviewer implements Specialist {
     findingId: string;
     status: 'Accepted' | 'RevisionRequested' | 'Rejected';
     reason: string;
+    field?: string;
   }> {
     const finding = entry.finding;
     if (finding.kind !== 'hypothesis') {
@@ -259,6 +262,7 @@ export class EvidenceReviewer implements Specialist {
         reason: 'Expected hypothesis finding',
       };
     }
+    const field = finding.field;
 
     // Level 1 — deterministic schema / authorization.
     if (!finding.text.trim()) {
@@ -266,6 +270,7 @@ export class EvidenceReviewer implements Specialist {
         findingId: entry.findingId,
         status: 'Rejected',
         reason: 'Hypothesis text is empty',
+        field,
       };
     }
 
@@ -274,6 +279,7 @@ export class EvidenceReviewer implements Specialist {
         findingId: entry.findingId,
         status: 'Rejected',
         reason: 'Functional statements must remain epistemic hypotheses',
+        field,
       };
     }
 
@@ -282,6 +288,7 @@ export class EvidenceReviewer implements Specialist {
         findingId: entry.findingId,
         status: 'RevisionRequested',
         reason: 'Hypothesis requires at least one evidenceRef',
+        field,
       };
     }
 
@@ -296,6 +303,7 @@ export class EvidenceReviewer implements Specialist {
           findingId: entry.findingId,
           status: 'Rejected',
           reason: `Unauthorized evidence ref: ${ref}`,
+          field,
         };
       }
     }
@@ -310,6 +318,7 @@ export class EvidenceReviewer implements Specialist {
           findingId: entry.findingId,
           status: 'RevisionRequested',
           reason: 'Invalid code range: endLine < startLine',
+          field,
         };
       }
       if (seed?.untrustedSource) {
@@ -323,6 +332,7 @@ export class EvidenceReviewer implements Specialist {
             findingId: entry.findingId,
             status: 'RevisionRequested',
             reason: 'Provenance startLine is outside the verified excerpt',
+            field,
           };
         }
         if (
@@ -334,6 +344,7 @@ export class EvidenceReviewer implements Specialist {
             findingId: entry.findingId,
             status: 'RevisionRequested',
             reason: 'Provenance endLine is outside the verified excerpt',
+            field,
           };
         }
       }
@@ -344,6 +355,7 @@ export class EvidenceReviewer implements Specialist {
         findingId: entry.findingId,
         status: 'Rejected',
         reason: 'motivation must be null when observed.rationale is null',
+        field,
       };
     }
 
@@ -362,6 +374,7 @@ export class EvidenceReviewer implements Specialist {
           status: 'RevisionRequested',
           reason:
             'No confunda IMPORTS con CALLS: no hay aristas CALLS autorizadas para esa afirmación.',
+          field,
         };
       }
     }
@@ -381,6 +394,7 @@ export class EvidenceReviewer implements Specialist {
       findingId: entry.findingId,
       status: semantic.status,
       reason: semantic.reason,
+      field,
     };
   }
 }
@@ -389,6 +403,7 @@ export type ReviewDecisionPayload = {
   findingId: string;
   status: 'Accepted' | 'RevisionRequested' | 'Rejected';
   reason: string;
+  field?: string;
 };
 
 export function parseReviewDecisions(

@@ -260,26 +260,29 @@ export function reviewFieldUtility(
 
   if (field === 'responsibility') {
     const anchors = facts ? countStructuralAnchors(lower, facts) : 0;
-    const branchHeavy =
-      !!facts &&
-      facts.branches.filter(
-        (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
-      ).length >= 2;
-    if (!PURPOSE_SIGNAL.test(lower) && anchors < 1) {
+    // Authority: one or more AST anchors is enough — do not demand PURPOSE_SIGNAL stems.
+    if (anchors >= 1) {
+      // ok
+    } else if (!PURPOSE_SIGNAL.test(lower)) {
       return {
         status: 'RevisionRequested',
         reason:
           'responsibility debe describir el propósito observable (qué hace con la entrada), no el inventario de argumentos.',
       };
-    }
-    // With multiple observable branches, a purpose verb alone is not enough —
-    // require at least one structural anchor so vague summaries stay out.
-    if (branchHeavy && anchors < 1) {
-      return {
-        status: 'RevisionRequested',
-        reason:
-          'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.',
-      };
+    } else {
+      // Purpose verb alone is not enough when multiple observable branches exist.
+      const branchHeavy =
+        !!facts &&
+        facts.branches.filter(
+          (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+        ).length >= 2;
+      if (branchHeavy) {
+        return {
+          status: 'RevisionRequested',
+          reason:
+            'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.',
+        };
+      }
     }
   }
 
@@ -299,40 +302,15 @@ export function reviewFieldUtility(
       return null;
     }
     const anchors = countStructuralAnchors(lower, facts);
-    const branchHeavy =
-      facts.branches.filter(
-        (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
-      ).length >= 2;
-    const hasConditionOrReturn =
-      RETURN_CLAIM.test(lower) ||
-      /\b(si |cuando|if |rama|branch|caso)\b/i.test(lower) ||
-      facts.transformations.some((t) =>
-        /split|trim|map|filter/.test(t.expressionText) &&
-        new RegExp(t.expressionText.slice(0, 8).replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'i').test(
-          lower,
-        ),
-      ) ||
-      /split|trim|coma|comma/.test(lower);
-    if (anchors < 1 && !hasConditionOrReturn) {
-      return {
-        status: 'RevisionRequested',
-        reason:
-          'behavior debe anclar al menos una condición, transformación o retorno presente en semanticFacts.',
-      };
-    }
-    // A lone external-call mention is not enough when multiple branches exist.
-    if (
-      branchHeavy &&
-      !/\b(si |cuando|if |typeof|rama|branch|caso|true|número|number|cadena|string)\b/i.test(
-        lower,
-      )
-    ) {
-      return {
-        status: 'RevisionRequested',
-        reason:
-          'behavior debe sintetizar condiciones o ramas observables; no limite la explicación a una sola llamada externa.',
-      };
-    }
+    // Authority: AST anchors accept the field; do not require a closed keyword
+    // whitelist or that one hypothesis cover every branch. Multi-branch
+    // completeness is assessed later via assessSemanticCoverage.
+    if (anchors >= 1) return null;
+    return {
+      status: 'RevisionRequested',
+      reason:
+        'behavior debe anclar al menos una condición, transformación o retorno presente en semanticFacts.',
+    };
   }
 
   if (field === 'participation') {

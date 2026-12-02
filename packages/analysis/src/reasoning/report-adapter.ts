@@ -20,6 +20,88 @@ import type {
 } from './types.js';
 import { relationFindingToClaim } from './types.js';
 
+function normalizeCoverageSnippet(s: string): string {
+  return s.replace(/\s+/g, ' ').trim().toLowerCase();
+}
+
+function branchConditionCovered(combined: string, conditionText: string): boolean {
+  const cond = normalizeCoverageSnippet(conditionText);
+  if (cond.length >= 4 && combined.includes(cond)) return true;
+  if (
+    /typeof/.test(cond) &&
+    /typeof/.test(combined) &&
+    (cond.includes('function')
+      ? /function|funci[oó]n/.test(combined)
+      : cond.includes('number')
+        ? /number|n[uú]mero/.test(combined)
+        : cond.includes('string')
+          ? /string|cadena/.test(combined)
+          : cond.includes('true')
+            ? /\btrue\b/.test(combined)
+            : false)
+  ) {
+    return true;
+  }
+  return cond.includes('true') && /\btrue\b/.test(combined);
+}
+
+/**
+ * List observable AST anchors from facts that do not overlap accepted text.
+ * Used only for limitation messages — never invents hypothesis content.
+ */
+export function listUncoveredSemanticAnchors(
+  acceptedHypothesisTexts: readonly string[],
+  facts: SemanticFacts,
+): string[] {
+  const combined = acceptedHypothesisTexts.join('\n').toLowerCase();
+  const missing: string[] = [];
+
+  for (const b of facts.branches) {
+    if (b.kind !== 'if' && b.kind !== 'switch' && b.kind !== 'ternary') continue;
+    if (!b.conditionText) continue;
+    if (!branchConditionCovered(combined, b.conditionText)) {
+      missing.push(`rama: ${normalizeCoverageSnippet(b.conditionText).slice(0, 60)}`);
+    }
+  }
+
+  for (const r of facts.returns) {
+    if (r.kind === 'external_call' && r.callee) {
+      const callee = normalizeCoverageSnippet(r.callee);
+      if (callee.length >= 3 && !combined.includes(callee)) {
+        missing.push(`retorno: ${callee}`);
+      }
+      continue;
+    }
+    const rt = normalizeCoverageSnippet(r.text);
+    if (r.kind === 'identifier') continue;
+    if (rt.length >= 6 && !combined.includes(rt.slice(0, Math.min(rt.length, 40)))) {
+      missing.push(`retorno: ${rt.slice(0, 40)}`);
+    }
+  }
+
+  for (const t of facts.transformations) {
+    const expr = normalizeCoverageSnippet(t.expressionText);
+    const covered =
+      (expr.length >= 4 &&
+        combined.includes(expr.slice(0, Math.min(expr.length, 40)))) ||
+      (/split/.test(expr) && /split|coma|comma/.test(combined)) ||
+      (/trim/.test(expr) && /trim/.test(combined));
+    if (!covered && expr.length >= 4) {
+      missing.push(`transform: ${expr.slice(0, 40)}`);
+    }
+  }
+
+  for (const c of facts.calls) {
+    const callee = normalizeCoverageSnippet(c.callee);
+    if (callee.length >= 3 && !combined.includes(callee)) {
+      missing.push(`call: ${callee}`);
+    }
+  }
+
+  // De-dupe while preserving order.
+  return [...new Set(missing)];
+}
+
 /**
  * When semanticFacts expose observable branches/returns, require the accepted
  * hypothesis set to cover branch conditions — not only a single external call.
@@ -55,26 +137,7 @@ export function assessSemanticCoverage(
   let branchOverlaps = 0;
   for (const b of branchFacts) {
     if (!b.conditionText) continue;
-    const cond = b.conditionText.replace(/\s+/g, ' ').trim().toLowerCase();
-    if (cond.length >= 4 && combined.includes(cond)) {
-      branchOverlaps += 1;
-      continue;
-    }
-    if (
-      /typeof/.test(cond) &&
-      /typeof/.test(combined) &&
-      (cond.includes('function')
-        ? /function|funci[oó]n/.test(combined)
-        : cond.includes('number')
-          ? /number|n[uú]mero/.test(combined)
-          : cond.includes('string')
-            ? /string|cadena/.test(combined)
-            : cond.includes('true')
-              ? /\btrue\b/.test(combined)
-              : false)
-    ) {
-      branchOverlaps += 1;
-    } else if (cond.includes('true') && /\btrue\b/.test(combined)) {
+    if (branchConditionCovered(combined, b.conditionText)) {
       branchOverlaps += 1;
     }
   }
@@ -84,10 +147,19 @@ export function assessSemanticCoverage(
   const requiredHits = branchCount >= 2 ? Math.min(3, branchCount) : 1;
   const requiredBranches = branchCount >= 4 ? 2 : branchCount >= 2 ? 1 : 0;
   if (hits < requiredHits || branchOverlaps < requiredBranches) {
+    const uncovered = listUncoveredSemanticAnchors(
+      acceptedHypothesisTexts,
+      facts,
+    );
+    const detail =
+      uncovered.length > 0
+        ? ` Anclas AST no cubiertas: ${uncovered.slice(0, 6).join('; ')}.`
+        : '';
     return {
       code: 'INSUFFICIENT_COVERAGE',
       message:
-        'Cobertura insuficiente del comportamiento observable: las hipótesis aceptadas no anclan las ramas, retornos o transformaciones disponibles en la evidencia estructural.',
+        'Cobertura insuficiente del comportamiento observable: las hipótesis aceptadas no anclan las ramas, retornos o transformaciones disponibles en la evidencia estructural.' +
+        detail,
     };
   }
   return null;

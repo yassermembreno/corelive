@@ -130,22 +130,32 @@ describe('supervisor convergence', () => {
       analysisSeed: seed,
       budget: resolveLimits(),
     });
-    context.getMutable().executionState.specialists.push({
-      specialistId: 'dependency',
-      taskId: 'dep-initial',
-      status: 'completed',
-      modelCalls: 0,
-      estimatedTokens: 0,
-      latencyMs: 1,
-    });
-    context.getMutable().executionState.specialists.push({
-      specialistId: 'impact',
-      taskId: 'impact-initial',
-      status: 'completed',
-      modelCalls: 1,
-      estimatedTokens: 5,
-      latencyMs: 1,
-    });
+    context.getMutable().executionState.specialists.push(
+      {
+        specialistId: 'dependency',
+        taskId: 'dep-initial',
+        status: 'completed',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'code',
+        taskId: 'code-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 10,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'impact',
+        taskId: 'impact-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 5,
+        latencyMs: 1,
+      },
+    );
 
     for (const id of ['c1', 'c2', 'c3', 'c4']) {
       context.getMutable().hypotheses.push({
@@ -222,6 +232,32 @@ describe('supervisor convergence', () => {
       analysisSeed: seed,
       budget: resolveLimits({ maxModelCalls: 20 }),
     });
+    context.getMutable().executionState.specialists.push(
+      {
+        specialistId: 'dependency',
+        taskId: 'dep-initial',
+        status: 'completed',
+        modelCalls: 0,
+        estimatedTokens: 0,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'code',
+        taskId: 'code-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 10,
+        latencyMs: 1,
+      },
+      {
+        specialistId: 'impact',
+        taskId: 'impact-initial',
+        status: 'completed',
+        modelCalls: 1,
+        estimatedTokens: 5,
+        latencyMs: 1,
+      },
+    );
 
     context.getMutable().hypotheses.push({
       findingId: 'need-fix',

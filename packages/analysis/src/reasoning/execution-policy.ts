@@ -237,8 +237,7 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       });
     }
 
-    // Wave 3: Evidence review only after proposing waves are done and there
-    // are findings introduced after the last reviewedContextVersion.
+    // Wave 3: mutually exclusive revise vs evidence-review phases.
     // A failed dependency does not keep Impact "pending" forever.
     const impactStillPending =
       candidates.includes('impact') &&
@@ -247,80 +246,80 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       !depFailed &&
       (needsDependency || depDone || impactEligible);
 
-    const needsReview =
-      candidates.includes('evidence_review') &&
-      findingsNeedReview(context) &&
+    const proposingWavesDone =
       !needsDependency &&
       !needsCode &&
       !impactEligible &&
       !impactStillPending &&
       (depDone || codeDone || impactDone || depFailed || codeRan);
 
-    if (needsReview) {
-      tasks.push({
-        taskId: `review-v${context.contextVersion}`,
-        kind: 'review_evidence',
-        requiredCapabilities: ['evidence_review'],
-        dependsOn: [],
-      });
-    }
-
-    // Revisions: one revise_finding per finding+round; at most one per
-    // specialistId in this wave (serialize Impact/Code revises).
     const needingRevision = entriesNeedingRevision(
       [...context.claims, ...context.hypotheses],
       limits.maxReviewRounds,
     );
-    const reviseSpecialistsSeen = new Set<string>();
-    for (const entry of needingRevision) {
-      if (entry.reviewRounds > limits.maxReviewRounds) {
-        continue;
+
+    // Collect at most one executable revise_finding for this wave.
+    const reviseTasks: SpecialistTask[] = [];
+    if (proposingWavesDone) {
+      for (const entry of needingRevision) {
+        if (entry.reviewRounds > limits.maxReviewRounds) {
+          continue;
+        }
+        const taskId = `revise-${entry.findingId}-r${entry.reviewRounds}`;
+        const key = taskIdempotencyKey({
+          specialistId: entry.specialistId,
+          taskId,
+          basedOnVersion: context.contextVersion,
+          feedback: entry.reviewFeedback,
+          reviewRounds: entry.reviewRounds,
+        });
+        if (completed.has(key)) {
+          continue;
+        }
+        // Skip taskIds already finished in this execution — otherwise a later
+        // finding at the same round never runs after an earlier peer's revise.
+        const taskIdDone = context.executionState.specialists.some(
+          (s) =>
+            s.taskId === taskId &&
+            (s.status === 'completed' || s.status === 'failed'),
+        );
+        if (taskIdDone) {
+          continue;
+        }
+        const inFlight = context.executionState.specialists.some(
+          (s) =>
+            s.specialistId === entry.specialistId &&
+            s.taskId === taskId &&
+            (s.status === 'pending' || s.status === 'running'),
+        );
+        if (inFlight) {
+          continue;
+        }
+        const cap: Capability =
+          entry.specialistId === 'dependency'
+            ? 'dependency'
+            : entry.specialistId === 'impact'
+              ? 'impact'
+              : 'code';
+        reviseTasks.push({
+          taskId,
+          kind: 'revise_finding',
+          requiredCapabilities: [cap],
+          targetFindingId: entry.findingId,
+          feedback: entry.reviewFeedback,
+          dependsOn: [],
+        });
+        // At most one dependent revision per wave.
+        break;
       }
-      if (reviseSpecialistsSeen.has(entry.specialistId)) {
-        continue;
-      }
-      const taskId = `revise-${entry.findingId}-r${entry.reviewRounds}`;
-      const key = taskIdempotencyKey({
-        specialistId: entry.specialistId,
-        taskId,
-        basedOnVersion: context.contextVersion,
-        feedback: entry.reviewFeedback,
-        reviewRounds: entry.reviewRounds,
-      });
-      if (completed.has(key)) {
-        continue;
-      }
-      if (tasks.some((t) => t.targetFindingId === entry.findingId)) {
-        continue;
-      }
-      // Deduplicate in-flight: skip if the same finding+round is already running.
-      const inFlight = context.executionState.specialists.some(
-        (s) =>
-          s.specialistId === entry.specialistId &&
-          s.taskId === taskId &&
-          (s.status === 'pending' || s.status === 'running'),
-      );
-      if (inFlight) {
-        continue;
-      }
-      const cap: Capability =
-        entry.specialistId === 'dependency'
-          ? 'dependency'
-          : entry.specialistId === 'impact'
-            ? 'impact'
-            : 'code';
-      tasks.push({
-        taskId,
-        kind: 'revise_finding',
-        requiredCapabilities: [cap],
-        targetFindingId: entry.findingId,
-        feedback: entry.reviewFeedback,
-        dependsOn: [],
-      });
-      reviseSpecialistsSeen.add(entry.specialistId);
     }
 
-    const filtered = tasks.filter((t) => {
+    if (reviseTasks.length > 0) {
+      // Phase: revisions only — never co-schedule Evidence Reviewer.
+      tasks.push(...reviseTasks);
+    }
+
+    let filtered = tasks.filter((t) => {
       const already = context.executionState.specialists.some(
         (s) =>
           s.taskId === t.taskId &&
@@ -329,7 +328,42 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
       return !already;
     });
 
+    // If every revise was filtered (stale taskId / already completed), fall
+    // through to Evidence Reviewer so Revised findings are not stranded.
+    const needsReview =
+      proposingWavesDone &&
+      candidates.includes('evidence_review') &&
+      findingsNeedReview(context);
+
+    if (
+      filtered.every((t) => t.kind !== 'revise_finding') &&
+      needsReview
+    ) {
+      const reviewTask: SpecialistTask = {
+        taskId: `review-v${context.contextVersion}`,
+        kind: 'review_evidence',
+        requiredCapabilities: ['evidence_review'],
+        dependsOn: [],
+      };
+      const reviewAlready = context.executionState.specialists.some(
+        (s) =>
+          s.taskId === reviewTask.taskId &&
+          (s.status === 'completed' || s.status === 'failed'),
+      );
+      if (!reviewAlready) {
+        filtered = [reviewTask];
+      }
+    }
+
     if (filtered.length === 0) {
+      // Prefer reviewing pending Revised/Proposed over declaring exhaustion.
+      if (needsReview) {
+        return {
+          tasks: [],
+          done: true,
+          reason: 'pending_review',
+        };
+      }
       const exhaustedReviews =
         needingRevision.length > 0 &&
         needingRevision.every((e) => e.reviewRounds >= limits.maxReviewRounds);
@@ -338,13 +372,6 @@ export class DeterministicPlanningStrategy implements PlanningStrategy {
           tasks: [],
           done: true,
           reason: 'review_rounds_exhausted',
-        };
-      }
-      if (findingsNeedReview(context)) {
-        return {
-          tasks: [],
-          done: true,
-          reason: 'pending_review',
         };
       }
       const hasAccepted =

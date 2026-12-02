@@ -239,6 +239,26 @@ describe('hypothesis quality heuristics', () => {
       semanticFacts: compileTrustFacts,
     });
     expect(vagueResponsibility.status).toBe('RevisionRequested');
+
+    // Equivalent wording with AST anchors — no closed keyword whitelist required.
+    const anchoredWithoutKeywordList = reviewer.review({
+      text:
+        "Para val función se reutiliza el evaluador; i < val define el predicado numérico; split y trim normalizan cadenas; proxyaddr.compile cierra el caso residual con incertidumbre.",
+      field: 'behavior',
+      excerpt: null,
+      peerTexts: [],
+      semanticFacts: compileTrustFacts,
+    });
+    expect(anchoredWithoutKeywordList.status).toBe('Accepted');
+
+    const inventedBoolean = reviewer.review({
+      text: 'compileTrust siempre regresa un valor booleano sin excepciones.',
+      field: 'behavior',
+      excerpt: null,
+      peerTexts: [],
+      semanticFacts: compileTrustFacts,
+    });
+    expect(inventedBoolean.status).toBe('RevisionRequested');
   });
 
   it('reviews consequence field requirements', () => {
