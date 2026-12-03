@@ -1,0 +1,45 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "failed",
+  "generatedAt": "2026-12-02T22:51:33.377Z",
+  "latencyMs": 141702.74462500002,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": false,
+    "rubricFailures": [
+      "Missing required signal (function-input returns same function); saw 2 texts"
+    ],
+    "trivialPublished": false,
+    "coverageLimited": false,
+    "honestPartial": false,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "La función compileTrust() procesa diferentes tipos de entradas para generar una función o invocar una dependencia externa proxyaddr.compile.",
+      "compileTrust() devuelve el valor de entrada si es una función. Si el valor es true, devuelve una función que siempre devuelve true. Si el valor es un número, devuelve una función que retorna true si el índice es menor que el valor. Si el valor es una cadena, divide la cadena en un array de valores limpios usando split(',') y map(function (v) { return v.trim() }), y luego devuelve el resultado de proxyaddr.compile(val || []). En otro caso, devuelve proxyaddr.compile(val || []). El retorno a través de proxyaddr.compile() genera incertidumbre en el tipo de retorno."
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "REVIEW_UNRESOLVED",
+      "message": "One or more findings exhausted review rounds without acceptance"
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    }
+  ]
+}

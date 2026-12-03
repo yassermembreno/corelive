@@ -9,6 +9,7 @@ import {
   type LanguageModel,
 } from '../../specialist/language-model.js';
 import { parseModelJson } from '../../specialist/output-validator.js';
+import { nextVersionedFindingId } from '../reasoning-ledger.js';
 import type {
   Specialist,
   SpecialistTask,
@@ -220,6 +221,13 @@ export class ImpactSpecialist implements Specialist {
     ]);
     const findings: HypothesisFinding[] = [];
     const list = Array.isArray(obj.consequences) ? obj.consequences : [];
+    const reviseTarget =
+      task.kind === 'revise_finding' ? task.targetFindingId : undefined;
+    // On revise, only emit a replacement for the targeted consequence slot.
+    const targetLogical = reviseTarget
+      ? reviseTarget.replace(/#\d+$/, '')
+      : undefined;
+
     list.forEach((item, i) => {
       if (!item || typeof item !== 'object' || Array.isArray(item)) return;
       const h = item as Record<string, unknown>;
@@ -234,15 +242,21 @@ export class ImpactSpecialist implements Specialist {
           )
         : [];
       if (refs.length < 1) return;
+      const logicalId = `impact-consequence-${i}`;
+      if (reviseTarget && targetLogical && logicalId !== targetLogical) {
+        return;
+      }
+      const findingId = reviseTarget
+        ? nextVersionedFindingId(logicalId, reviseTarget)
+        : nextVersionedFindingId(logicalId);
       findings.push({
         kind: 'hypothesis',
-        id: `impact-consequence-${i}`,
+        id: findingId,
         field: 'consequence',
         text,
         evidenceRefs: refs,
         epistemicStatus: 'hypothesis',
-        revisesId:
-          task.kind === 'revise_finding' ? task.targetFindingId : undefined,
+        revisesId: reviseTarget,
       });
     });
     return findings;

@@ -7,10 +7,15 @@ export {
   applyReviewDecision,
   createLedgerEntry,
   entriesNeedingRevision,
+  entryLogicalId,
+  isActiveLedgerStatus,
   isParticipationNullFeedback,
+  logicalIdFor,
   markRevised,
   markSuperseded,
   markUnderReview,
+  nextVersionedFindingId,
+  parseVersionedFindingId,
   publishableEntries,
   rejectLedgerEntry,
   reviseFieldPriority,
@@ -84,9 +89,12 @@ export {
 } from './specialists/evidence-reviewer.js';
 export { ImpactSpecialist } from './specialists/impact-specialist.js';
 export {
+  branchConditionCovered,
+  countStructuralAnchors,
   DeterministicSemanticReviewer,
   isExcerptEcho,
   isTrivialHypothesisText,
+  listUncoveredSemanticAnchors,
   reviewAgainstSemanticFacts,
   type SemanticHypothesisReviewer,
   type SemanticReviewDecision,

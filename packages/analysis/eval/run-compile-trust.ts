@@ -24,6 +24,7 @@ import { GraphSource, NodeType } from '@corelive/domain';
 
 import {
   AnalysisReportSchema,
+  limitsFromEnv,
   OllamaAdapter,
   runAnalysis,
   silentAnalysisLogger,
@@ -35,6 +36,7 @@ import {
   makeSnapshot,
 } from '../test/helpers/in-memory-repo.js';
 import { evaluateCompileTrustExplanation } from '../test/golden/explanation-rubric.js';
+import { evaluateCompileTrustGate } from './compile-trust-gate.js';
 
 const here = dirname(fileURLToPath(import.meta.url));
 const repoRoot = join(here, '../../..');
@@ -70,7 +72,8 @@ async function probeOllama(model: LanguageModel): Promise<boolean> {
     await model.complete({
       system: 'Reply with JSON {"ok":true}',
       prompt: '{"ping":true}',
-      timeoutMs: 5000,
+      // Cold-load of larger local models (e.g. 14B) often exceeds 5s.
+      timeoutMs: 120_000,
     });
     return true;
   } catch {
@@ -127,7 +130,15 @@ async function main(): Promise<number> {
         logger: silentAnalysisLogger,
         repositoryRoot: root,
         reasoning: 'supervised',
-        limits: { modelTimeoutMs: 60_000, maxModelCalls: 10 },
+        limits: {
+          modelTimeoutMs: 120_000,
+          specialistTimeoutMs: 120_000,
+          executionTimeoutMs: 400_000,
+          maxModelCalls: 16,
+          maxReviewRounds: 3,
+          maxEstimatedTokens: 120_000,
+          ...limitsFromEnv(),
+        },
       },
     );
 
@@ -159,22 +170,20 @@ async function main(): Promise<number> {
       (l) => l.code === 'INSUFFICIENT_COVERAGE',
     );
 
-    // Pass if either the five behaviors are covered, or the system honestly
-    // reported insufficient coverage without publishing trivial claims.
-    const honestPartial =
-      !rubric.pass &&
-      !trivialPublished &&
-      (coverageLimited || report.inferred === null || texts.length === 0);
-
-    const pass =
-      schemaOk &&
-      !trivialPublished &&
-      (rubric.pass || honestPartial) &&
-      report.meta.modelUsed;
+    const gate = evaluateCompileTrustGate({
+      schemaOk,
+      rubricPass: rubric.pass,
+      trivialPublished,
+      coverageLimited,
+      inferredPresent: report.inferred !== null,
+      textsLength: texts.length,
+      modelUsed: Boolean(report.meta.modelUsed),
+      modelAvailable: true,
+    });
 
     const out = {
       suite: 'compile-trust-agentic',
-      status: pass ? 'passed' : 'failed',
+      status: gate.status,
       generatedAt: new Date().toISOString(),
       latencyMs: performance.now() - started,
       metrics: {
@@ -183,7 +192,7 @@ async function main(): Promise<number> {
         rubricFailures: rubric.failures,
         trivialPublished,
         coverageLimited,
-        honestPartial,
+        honestPartial: gate.honestPartial,
         inferredPresent: report.inferred !== null,
         modelUsed: report.meta.modelUsed,
         finishReason: result.reasoning?.finishReason,
@@ -198,7 +207,7 @@ async function main(): Promise<number> {
     console.log(
       `rubricPass=${rubric.pass} trivialPublished=${trivialPublished} coverageLimited=${coverageLimited}`,
     );
-    return pass ? 0 : 1;
+    return gate.exitCode;
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

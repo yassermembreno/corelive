@@ -1,0 +1,51 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "partial",
+  "generatedAt": "2026-12-02T22:39:33.137Z",
+  "latencyMs": 52998.601042,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": false,
+    "rubricFailures": [
+      "Missing required signal (function-input returns same function); saw 1 texts",
+      "Missing required signal (true input creates function returning true); saw 1 texts",
+      "Missing required signal (number input creates function evaluating i < val); saw 1 texts",
+      "Missing required signal (string input splits on commas and trims); saw 1 texts"
+    ],
+    "trivialPublished": false,
+    "coverageLimited": true,
+    "honestPartial": true,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "La función compileTrust() procesa diferentes tipos de entradas para generar una función o delegar a proxyaddr.compile()."
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "REVIEW_UNRESOLVED",
+      "message": "One or more findings exhausted review rounds without acceptance"
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    },
+    {
+      "code": "INSUFFICIENT_COVERAGE",
+      "message": "Cobertura insuficiente del comportamiento observable: las hipótesis aceptadas no anclan las ramas, retornos o transformaciones disponibles en la evidencia estructural. Anclas AST no cubiertas: rama: typeof val === 'function'; rama: val === true; rama: typeof val === 'number'; rama: typeof val === 'string'; retorno: function(){ return true }; retorno: function(a, i){ return i < val }."
+    }
+  ]
+}

@@ -226,7 +226,7 @@ describe('ContributionMerger edge cases', () => {
     if (rebased.ok) expect(rebased.rebased).toBe(true);
   });
 
-  it('creates a revision entry when prior is unknown', () => {
+  it('rejects a revision when prior is unknown', () => {
     const ctx = seedContext();
     const merger = new ContributionMerger();
     const result = merger.mergeSync(ctx, {
@@ -255,13 +255,8 @@ describe('ContributionMerger edge cases', () => {
         estimatedTokens: 0,
       },
     });
-    expect(result.ok).toBe(true);
-    if (result.ok) {
-      expect(ctx.getMutable().hypotheses[0]?.finding.id).toBe('h-rev');
-      expect(ctx.getMutable().hypotheses[0]?.finding.revisesId).toBe(
-        'missing-parent',
-      );
-    }
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.code).toBe('MISSING_REVISE_TARGET');
   });
 
 

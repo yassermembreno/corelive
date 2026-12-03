@@ -96,6 +96,12 @@ export type AgentContribution = {
 
 export type LedgerEntry = {
   findingId: string;
+  /**
+   * Stable identity across revisions (e.g. `code-behavior`).
+   * Distinct from findingId, which is unique per version (`code-behavior#1`).
+   * Optional on legacy fixtures; production paths always set it via createLedgerEntry.
+   */
+  logicalId?: string;
   finding: ProposedFinding;
   status: ClaimReviewStatus;
   specialistId: string;

@@ -25,6 +25,7 @@ export {
 } from './contracts/test-evidence.js';
 export {
   AnalysisLimitsSchema,
+  limitsFromEnv,
   resolveLimits,
   type AnalysisLimits,
 } from './contracts/limits.js';

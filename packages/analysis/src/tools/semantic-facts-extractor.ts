@@ -433,6 +433,13 @@ export function extractSemanticFacts(
     };
   }
 
+  // When content is an already-sliced excerpt, AST lines are relative to the
+  // excerpt (local line 1) while input.startLine is the absolute file line.
+  // Remap every emitted coordinate to absolute file lines.
+  const localDeclStart = lineOfPos(sf, decl.getStart(sf, false));
+  const lineOffset = input.startLine - localDeclStart;
+  const absLine = (local: number): number => local + lineOffset;
+
   const fn = functionLikeFrom(decl);
   const parameters: ParameterFact[] = [];
   const branches: BranchFact[] = [];
@@ -440,6 +447,15 @@ export function extractSemanticFacts(
   const calls: CallFact[] = [];
   const transformations: TransformationFact[] = [];
   const limitations: string[] = [];
+
+  // Unbalanced braces usually mean the verified fragment was truncated.
+  const openBraces = (input.content.match(/\{/g) ?? []).length;
+  const closeBraces = (input.content.match(/\}/g) ?? []).length;
+  if (openBraces > closeBraces) {
+    limitations.push(
+      'Source fragment appears truncated; semantic facts may be incomplete.',
+    );
+  }
 
   if (fn) {
     for (const p of fn.parameters) {
@@ -484,36 +500,36 @@ export function extractSemanticFacts(
       branches.push({
         kind: 'if',
         conditionText: textOf(sf, node.expression),
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
       if (node.elseStatement) {
         branches.push({
           kind: 'else',
-          startLine: lineOfPos(sf, node.elseStatement.getStart(sf)),
-          endLine: lineOfPos(sf, node.elseStatement.getEnd()),
+          startLine: absLine(lineOfPos(sf, node.elseStatement.getStart(sf))),
+          endLine: absLine(lineOfPos(sf, node.elseStatement.getEnd())),
         });
       }
     } else if (ts.isConditionalExpression(node)) {
       branches.push({
         kind: 'ternary',
         conditionText: textOf(sf, node.condition),
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
     } else if (ts.isSwitchStatement(node)) {
       branches.push({
         kind: 'switch',
         conditionText: textOf(sf, node.expression),
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
     } else if (ts.isCaseClause(node)) {
       branches.push({
         kind: 'case',
         conditionText: textOf(sf, node.expression),
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
     }
 
@@ -521,8 +537,8 @@ export function extractSemanticFacts(
       const classified = classifyReturn(sf, node.expression ?? undefined);
       returns.push({
         ...classified,
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
       if (classified.kind === 'external_call') {
         limitations.push(
@@ -535,8 +551,8 @@ export function extractSemanticFacts(
       calls.push({
         callee: calleeText(sf, node.expression),
         argumentTexts: node.arguments.map((a) => textOf(sf, a)),
-        startLine: lineOfPos(sf, node.getStart(sf)),
-        endLine: lineOfPos(sf, node.getEnd()),
+        startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+        endLine: absLine(lineOfPos(sf, node.getEnd())),
       });
     }
 
@@ -545,8 +561,8 @@ export function extractSemanticFacts(
         transformations.push({
           target: node.left.text,
           expressionText: textOf(sf, node.right),
-          startLine: lineOfPos(sf, node.getStart(sf)),
-          endLine: lineOfPos(sf, node.getEnd()),
+          startLine: absLine(lineOfPos(sf, node.getStart(sf))),
+          endLine: absLine(lineOfPos(sf, node.getEnd())),
         });
       }
     }
@@ -560,8 +576,8 @@ export function extractSemanticFacts(
     const classified = classifyReturn(sf, fn.body);
     returns.push({
       ...classified,
-      startLine: lineOfPos(sf, fn.body.getStart(sf)),
-      endLine: lineOfPos(sf, fn.body.getEnd()),
+      startLine: absLine(lineOfPos(sf, fn.body.getStart(sf))),
+      endLine: absLine(lineOfPos(sf, fn.body.getEnd())),
     });
     if (classified.kind === 'external_call') {
       limitations.push(
@@ -570,8 +586,14 @@ export function extractSemanticFacts(
     }
   }
 
-  const startLine = lineOfPos(sf, decl.getStart(sf, false));
-  const endLine = lineOfPos(sf, decl.getEnd());
+  const startLine = absLine(lineOfPos(sf, decl.getStart(sf, false)));
+  const endLine = absLine(lineOfPos(sf, decl.getEnd()));
+
+  if (input.endLine != null && endLine > input.endLine) {
+    limitations.push(
+      'Symbol body extends beyond the verified fragment; semantic facts may be incomplete.',
+    );
+  }
 
   return {
     symbolId: input.symbolId,

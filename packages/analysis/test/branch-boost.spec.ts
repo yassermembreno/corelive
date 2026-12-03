@@ -256,6 +256,7 @@ describe('branch boost coverage', () => {
         hypotheses: [
           {
             findingId: 'code-behavior',
+            logicalId: 'code-behavior',
             finding: {
               kind: 'hypothesis',
               id: 'code-behavior',

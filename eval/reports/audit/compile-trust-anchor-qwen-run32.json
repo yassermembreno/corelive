@@ -1,0 +1,46 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "failed",
+  "generatedAt": "2026-12-02T23:02:04.199Z",
+  "latencyMs": 66002.61412500001,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": false,
+    "rubricFailures": [
+      "Missing required signal (function-input returns same function); saw 1 texts",
+      "Missing required signal (true input creates function returning true); saw 1 texts",
+      "Missing required signal (string input splits on commas and trims); saw 1 texts"
+    ],
+    "trivialPublished": false,
+    "coverageLimited": false,
+    "honestPartial": false,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "La función compileTrust() procesa un valor de entrada y devuelve un resultado específico dependiendo del tipo de ese valor. Por ejemplo, si el valor es una función, devuelve el valor mismo. Si el valor es verdadero, devuelve una función que siempre retorna verdadero. Si el valor es un número, devuelve una función que retorna verdadero mientras el índice sea menor que ese número. Si el valor es una cadena, realiza una transformación para dividir y limpiar la cadena. Si ninguna de las condiciones anteriores se cumple, delega la lógica a la función proxyaddr.compile."
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "REVIEW_UNRESOLVED",
+      "message": "One or more findings exhausted review rounds without acceptance"
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    }
+  ]
+}

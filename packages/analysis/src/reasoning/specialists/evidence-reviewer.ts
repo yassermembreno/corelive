@@ -459,11 +459,33 @@ export function applyReviewDecisionsToContext(
   atVersion: number,
   maxReviewRounds: number,
 ): { claims: LedgerEntry[]; hypotheses: LedgerEntry[] } {
+  // Prefer the active (non-terminal) row when duplicate findingIds exist.
   const byId = new Map<string, { list: 'claims' | 'hypotheses'; index: number }>();
-  claims.forEach((c, index) => byId.set(c.findingId, { list: 'claims', index }));
-  hypotheses.forEach((h, index) =>
-    byId.set(h.findingId, { list: 'hypotheses', index }),
-  );
+  const register = (
+    list: 'claims' | 'hypotheses',
+    index: number,
+    entry: LedgerEntry,
+  ) => {
+    const existing = byId.get(entry.findingId);
+    if (!existing) {
+      byId.set(entry.findingId, { list, index });
+      return;
+    }
+    const prev =
+      existing.list === 'claims'
+        ? claims[existing.index]
+        : hypotheses[existing.index];
+    if (
+      prev &&
+      (prev.status === 'Superseded' || prev.status === 'Rejected') &&
+      entry.status !== 'Superseded' &&
+      entry.status !== 'Rejected'
+    ) {
+      byId.set(entry.findingId, { list, index });
+    }
+  };
+  claims.forEach((c, index) => register('claims', index, c));
+  hypotheses.forEach((h, index) => register('hypotheses', index, h));
 
   const nextClaims = [...claims];
   const nextHypos = [...hypotheses];
@@ -473,11 +495,18 @@ export function applyReviewDecisionsToContext(
     if (!loc) continue;
     const list = loc.list === 'claims' ? nextClaims : nextHypos;
     let entry = list[loc.index]!;
+    // Never apply decisions to historical or already-closed rows.
+    if (entry.status === 'Superseded' || entry.status === 'Rejected') {
+      continue;
+    }
+    if (entry.status === 'Accepted' && decision.status !== 'Rejected') {
+      continue;
+    }
     entry = markUnderReview(entry, atVersion, reviewerId);
     const applied = applyReviewDecision(
       entry,
       {
-        findingId: decision.findingId,
+        findingId: entry.findingId,
         nextStatus: decision.status,
         reason: decision.reason,
         reviewerId,

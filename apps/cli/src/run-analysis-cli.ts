@@ -2,6 +2,7 @@ import {
   runAnalysis,
   OllamaAdapter,
   consoleAnalysisLogger,
+  limitsFromEnv,
   presentReport,
   type AnalysisReport,
   type SourceEvidencePresentation,
@@ -102,6 +103,7 @@ export async function runAnalysisCli(
         model,
         logger: consoleAnalysisLogger,
         repositoryRoot,
+        limits: limitsFromEnv(),
       },
     );
 

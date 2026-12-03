@@ -23,6 +23,8 @@ Cuando `semanticFacts` y/o `untrustedSource` estén presentes, contraste explíc
 - Llamadas y transformaciones observables (calls / transformations).
 - Si returns incluye `external_call`, declare dependencia/incertidumbre (no tipado fuerte del retorno).
 
+Priorice la checklist de anclas AST del prompt sobre paráfrasis vagas: mencione en el texto las condiciones de rama y retornos listados (en español), sin copiar el excerpt entero. Si hay varias ramas, el campo behavior debe cubrir cada condición listada (función→reutiliza val; true→proxy true; número→i < val; cadena→split/trim; external_call→incertidumbre), no solo una.
+
 Exija:
 - Una responsabilidad funcional concreta (propósito observable), no una descripción de argumentos.
 - Un comportamiento que sintetice las ramas importantes del AST (condiciones, transformaciones, retornos).

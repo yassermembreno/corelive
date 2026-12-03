@@ -1,0 +1,39 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "passed",
+  "generatedAt": "2026-12-02T23:07:41.440Z",
+  "latencyMs": 24263.550874999997,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": true,
+    "rubricFailures": [],
+    "trivialPublished": false,
+    "coverageLimited": false,
+    "honestPartial": false,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "La función compileTrust procesa diferentes tipos de entradas y devuelve una función o invoca a proxyaddr.compile dependiendo del tipo de entrada recibida.",
+      "compileTrust() tiene varias ramas condicionales que dependen del tipo de val. Si val es una función, retorna val. Si val es true, retorna una función que siempre devuelve true. Si val es un número, retorna una función que devuelve true mientras el índice i sea menor que val. Si val es una cadena, la divide y limpia cada valor utilizando split y trim, y luego invoca a proxyaddr.compile con el resultado. Si ninguna de las condiciones anteriores se cumple, invoca a proxyaddr.compile(val || []). El retorno de proxyaddr.compile no puede determinarse localmente."
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    }
+  ]
+}

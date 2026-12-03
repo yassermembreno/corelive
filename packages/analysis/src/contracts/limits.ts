@@ -34,6 +34,42 @@ export const AnalysisLimitsSchema = z.object({
 
 export type AnalysisLimits = z.infer<typeof AnalysisLimitsSchema>;
 
+function envInt(name: string): number | undefined {
+  const raw = process.env[name];
+  if (raw == null || raw.trim() === '') return undefined;
+  const n = Number(raw);
+  return Number.isFinite(n) ? n : undefined;
+}
+
+/**
+ * Optional env → limits overlay for real Ollama / CLI runs.
+ * Kept out of resolveLimits() so unit tests stay hermetic.
+ *
+ * CORELIVE_MODEL_TIMEOUT_MS, CORELIVE_SPECIALIST_TIMEOUT_MS,
+ * CORELIVE_EXECUTION_TIMEOUT_MS, CORELIVE_MAX_MODEL_CALLS,
+ * CORELIVE_MAX_REVIEW_ROUNDS, CORELIVE_MAX_ESTIMATED_TOKENS.
+ */
+export function limitsFromEnv(): Partial<AnalysisLimits> {
+  const fromEnv: Partial<AnalysisLimits> = {};
+  const modelTimeoutMs = envInt('CORELIVE_MODEL_TIMEOUT_MS');
+  const specialistTimeoutMs = envInt('CORELIVE_SPECIALIST_TIMEOUT_MS');
+  const executionTimeoutMs = envInt('CORELIVE_EXECUTION_TIMEOUT_MS');
+  const maxModelCalls = envInt('CORELIVE_MAX_MODEL_CALLS');
+  const maxReviewRounds = envInt('CORELIVE_MAX_REVIEW_ROUNDS');
+  const maxEstimatedTokens = envInt('CORELIVE_MAX_ESTIMATED_TOKENS');
+  if (modelTimeoutMs != null) fromEnv.modelTimeoutMs = modelTimeoutMs;
+  if (specialistTimeoutMs != null) {
+    fromEnv.specialistTimeoutMs = specialistTimeoutMs;
+  }
+  if (executionTimeoutMs != null) fromEnv.executionTimeoutMs = executionTimeoutMs;
+  if (maxModelCalls != null) fromEnv.maxModelCalls = maxModelCalls;
+  if (maxReviewRounds != null) fromEnv.maxReviewRounds = maxReviewRounds;
+  if (maxEstimatedTokens != null) {
+    fromEnv.maxEstimatedTokens = maxEstimatedTokens;
+  }
+  return fromEnv;
+}
+
 export function resolveLimits(
   input?: Partial<AnalysisLimits>,
 ): AnalysisLimits {

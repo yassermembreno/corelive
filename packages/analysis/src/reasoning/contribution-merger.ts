@@ -1,5 +1,7 @@
 import {
   createLedgerEntry,
+  entryLogicalId,
+  logicalIdFor,
   markRevised,
   markSuperseded,
 } from './reasoning-ledger.js';
@@ -31,7 +33,11 @@ export type MergeResult =
         | 'DUPLICATE'
         | 'UNCHANGED_REVISION'
         | 'CONTRADICTION'
-        | 'REJECTED_REPLAY';
+        | 'REJECTED_REPLAY'
+        | 'MISSING_REVISE_TARGET'
+        | 'FIELD_MISMATCH'
+        | 'INVALID_REVISE_TARGET'
+        | 'ALREADY_REVISED';
     };
 
 function normalizeHypothesisText(text: string): string {
@@ -330,8 +336,44 @@ export class ContributionMerger {
             : priorHypoIdx >= 0
               ? data.hypotheses[priorHypoIdx]
               : undefined;
+
+        if (!prior) {
+          return {
+            ok: false,
+            reason: `revisesId ${finding.revisesId} does not exist`,
+            code: 'MISSING_REVISE_TARGET',
+          };
+        }
+
+        if (prior.status === 'Superseded' || prior.status === 'Rejected') {
+          return {
+            ok: false,
+            reason: `revisesId ${finding.revisesId} is already ${prior.status}`,
+            code: 'ALREADY_REVISED',
+          };
+        }
+
+        if (prior.status !== 'RevisionRequested') {
+          return {
+            ok: false,
+            reason: `revisesId ${finding.revisesId} is not RevisionRequested (status=${prior.status})`,
+            code: 'INVALID_REVISE_TARGET',
+          };
+        }
+
         if (
-          prior &&
+          prior.finding.kind === 'hypothesis' &&
+          finding.kind === 'hypothesis' &&
+          prior.finding.field !== finding.field
+        ) {
+          return {
+            ok: false,
+            reason: `Revision field mismatch: prior=${prior.finding.field} next=${finding.field}`,
+            code: 'FIELD_MISMATCH',
+          };
+        }
+
+        if (
           prior.finding.kind === 'hypothesis' &&
           finding.kind === 'hypothesis' &&
           normalizeHypothesisText(prior.finding.text) ===
@@ -343,40 +385,58 @@ export class ContributionMerger {
             code: 'UNCHANGED_REVISION',
           };
         }
-        if (prior) {
-          const superseded = markSuperseded(
-            prior,
-            data.contextVersion,
-            working.specialistId,
-            finding.id,
-          );
-          if (priorClaimIdx >= 0) {
-            data.claims[priorClaimIdx] = superseded;
-          } else if (priorHypoIdx >= 0) {
-            data.hypotheses[priorHypoIdx] = superseded;
-          }
-          entry = markRevised(
-            prior,
-            finding,
-            working.contributionId,
-            working.specialistId,
-            data.contextVersion,
-          );
-        } else {
-          entry = createLedgerEntry({
-            finding,
-            specialistId: working.specialistId,
-            contributionId: working.contributionId,
-            atVersion: data.contextVersion,
-            revisionOf: finding.revisesId,
-          });
+
+        const occupiedIds = new Set(
+          [...data.claims, ...data.hypotheses, ...newClaimEntries, ...newHypoEntries].map(
+            (e) => e.findingId,
+          ),
+        );
+
+        const superseded = markSuperseded(
+          prior,
+          data.contextVersion,
+          working.specialistId,
+          finding.id,
+        );
+        if (priorClaimIdx >= 0) {
+          data.claims[priorClaimIdx] = superseded;
+        } else if (priorHypoIdx >= 0) {
+          data.hypotheses[priorHypoIdx] = superseded;
         }
+        entry = markRevised(
+          prior,
+          finding,
+          working.contributionId,
+          working.specialistId,
+          data.contextVersion,
+          occupiedIds,
+        );
       } else {
+        const logicalId = logicalIdFor(working.specialistId, finding);
+        const activeSameLogical = [
+          ...data.claims,
+          ...data.hypotheses,
+          ...newClaimEntries,
+          ...newHypoEntries,
+        ].some(
+          (e) =>
+            entryLogicalId(e) === logicalId &&
+            e.status !== 'Superseded' &&
+            e.status !== 'Rejected',
+        );
+        if (activeSameLogical) {
+          return {
+            ok: false,
+            reason: `Active finding already exists for logicalId ${logicalId}`,
+            code: 'DUPLICATE',
+          };
+        }
         entry = createLedgerEntry({
           finding,
           specialistId: working.specialistId,
           contributionId: working.contributionId,
           atVersion: data.contextVersion,
+          logicalId,
         });
       }
 

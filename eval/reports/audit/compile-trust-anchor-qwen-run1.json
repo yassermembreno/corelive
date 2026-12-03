@@ -1,0 +1,44 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "failed",
+  "generatedAt": "2026-12-02T22:15:59.686Z",
+  "latencyMs": 60562.155958,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": false,
+    "rubricFailures": [
+      "Missing required signal (function-input returns same function); saw 1 texts"
+    ],
+    "trivialPublished": false,
+    "coverageLimited": false,
+    "honestPartial": false,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "compileTrust evalúa el tipo de val y retorna:\n- Si val es una función, retorna directamente val.\n- Si val es true, retorna una función que siempre devuelve true.\n- Si val es un número, retorna una función que compara i < val.\n- Si val es una cadena, retorna una función que evalúa una lista de valores limpios después de split y trim.\n- Si no cumple ninguna condición anterior, delega en proxyaddr.compile(val || []), lo que introduce incertidumbre en el tipo de retorno debido a la llamada externa."
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "REVIEW_UNRESOLVED",
+      "message": "One or more findings exhausted review rounds without acceptance"
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    }
+  ]
+}

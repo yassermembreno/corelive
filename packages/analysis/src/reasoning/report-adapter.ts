@@ -10,7 +10,11 @@ import {
   type AuthorizedRelation,
 } from '../specialist/output-validator.js';
 import type { SemanticFacts } from '../tools/semantic-facts-extractor.js';
-import { countStructuralAnchors } from './specialists/hypothesis-quality.js';
+import {
+  branchConditionCovered,
+  countStructuralAnchors,
+  listUncoveredSemanticAnchors,
+} from './specialists/hypothesis-quality.js';
 import { publishableEntries } from './reasoning-ledger.js';
 import type { SharedReasoningContext } from './shared-reasoning-context.js';
 import type {
@@ -20,87 +24,7 @@ import type {
 } from './types.js';
 import { relationFindingToClaim } from './types.js';
 
-function normalizeCoverageSnippet(s: string): string {
-  return s.replace(/\s+/g, ' ').trim().toLowerCase();
-}
-
-function branchConditionCovered(combined: string, conditionText: string): boolean {
-  const cond = normalizeCoverageSnippet(conditionText);
-  if (cond.length >= 4 && combined.includes(cond)) return true;
-  if (
-    /typeof/.test(cond) &&
-    /typeof/.test(combined) &&
-    (cond.includes('function')
-      ? /function|funci[oó]n/.test(combined)
-      : cond.includes('number')
-        ? /number|n[uú]mero/.test(combined)
-        : cond.includes('string')
-          ? /string|cadena/.test(combined)
-          : cond.includes('true')
-            ? /\btrue\b/.test(combined)
-            : false)
-  ) {
-    return true;
-  }
-  return cond.includes('true') && /\btrue\b/.test(combined);
-}
-
-/**
- * List observable AST anchors from facts that do not overlap accepted text.
- * Used only for limitation messages — never invents hypothesis content.
- */
-export function listUncoveredSemanticAnchors(
-  acceptedHypothesisTexts: readonly string[],
-  facts: SemanticFacts,
-): string[] {
-  const combined = acceptedHypothesisTexts.join('\n').toLowerCase();
-  const missing: string[] = [];
-
-  for (const b of facts.branches) {
-    if (b.kind !== 'if' && b.kind !== 'switch' && b.kind !== 'ternary') continue;
-    if (!b.conditionText) continue;
-    if (!branchConditionCovered(combined, b.conditionText)) {
-      missing.push(`rama: ${normalizeCoverageSnippet(b.conditionText).slice(0, 60)}`);
-    }
-  }
-
-  for (const r of facts.returns) {
-    if (r.kind === 'external_call' && r.callee) {
-      const callee = normalizeCoverageSnippet(r.callee);
-      if (callee.length >= 3 && !combined.includes(callee)) {
-        missing.push(`retorno: ${callee}`);
-      }
-      continue;
-    }
-    const rt = normalizeCoverageSnippet(r.text);
-    if (r.kind === 'identifier') continue;
-    if (rt.length >= 6 && !combined.includes(rt.slice(0, Math.min(rt.length, 40)))) {
-      missing.push(`retorno: ${rt.slice(0, 40)}`);
-    }
-  }
-
-  for (const t of facts.transformations) {
-    const expr = normalizeCoverageSnippet(t.expressionText);
-    const covered =
-      (expr.length >= 4 &&
-        combined.includes(expr.slice(0, Math.min(expr.length, 40)))) ||
-      (/split/.test(expr) && /split|coma|comma/.test(combined)) ||
-      (/trim/.test(expr) && /trim/.test(combined));
-    if (!covered && expr.length >= 4) {
-      missing.push(`transform: ${expr.slice(0, 40)}`);
-    }
-  }
-
-  for (const c of facts.calls) {
-    const callee = normalizeCoverageSnippet(c.callee);
-    if (callee.length >= 3 && !combined.includes(callee)) {
-      missing.push(`call: ${callee}`);
-    }
-  }
-
-  // De-dupe while preserving order.
-  return [...new Set(missing)];
-}
+export { listUncoveredSemanticAnchors };
 
 /**
  * When semanticFacts expose observable branches/returns, require the accepted

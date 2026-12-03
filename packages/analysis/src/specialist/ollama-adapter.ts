@@ -41,6 +41,13 @@ export class OllamaAdapter implements LanguageModel {
           model: this.model,
           stream: false,
           format: 'json',
+          ...(process.env.CORELIVE_OLLAMA_TEMPERATURE
+            ? {
+                options: {
+                  temperature: Number(process.env.CORELIVE_OLLAMA_TEMPERATURE),
+                },
+              }
+            : {}),
           messages: [
             { role: 'system', content: request.system },
             { role: 'user', content: request.prompt },

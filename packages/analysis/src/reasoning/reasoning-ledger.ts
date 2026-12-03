@@ -1,5 +1,6 @@
 import type {
   ClaimReviewStatus,
+  HypothesisFinding,
   LedgerEntry,
   ProposedFinding,
 } from './types.js';
@@ -18,6 +19,68 @@ export type LedgerOptions = {
 
 const DEFAULT_OPTIONS: LedgerOptions = { maxReviewRounds: 2 };
 
+const VERSION_SUFFIX = /^(.*)#(\d+)$/;
+
+/** Stable logical identity for a finding (field/slot), independent of version. */
+export function logicalIdFor(
+  specialistId: string,
+  finding: ProposedFinding,
+): string {
+  if (finding.kind === 'hypothesis') {
+    const field = finding.field ?? 'open';
+    if (field === 'consequence') {
+      // Preserve slot index when present: impact-consequence-0
+      const base = finding.id.replace(/#\d+$/, '');
+      if (base.startsWith(`${specialistId}-consequence`)) return base;
+      return `${specialistId}-consequence`;
+    }
+    return `${specialistId}-${field}`;
+  }
+  // Relations: strip version suffix from id
+  const base = finding.id.replace(/#\d+$/, '').replace(/-rev$/, '');
+  return base;
+}
+
+/** Parse `logical#n` version ids. Bare ids are treated as version 1. */
+export function parseVersionedFindingId(id: string): {
+  logicalId: string;
+  version: number;
+} {
+  const m = VERSION_SUFFIX.exec(id);
+  if (m) {
+    return { logicalId: m[1]!, version: Number(m[2]) };
+  }
+  return { logicalId: id, version: 1 };
+}
+
+/** Next unique version id for a logical identity. */
+export function nextVersionedFindingId(
+  logicalId: string,
+  priorFindingId?: string,
+): string {
+  if (priorFindingId) {
+    const parsed = parseVersionedFindingId(priorFindingId);
+    const base =
+      parsed.logicalId === logicalId ? parsed.logicalId : logicalId;
+    return `${base}#${parsed.version + 1}`;
+  }
+  return `${logicalId}#1`;
+}
+
+/** True when entry is still competing as the active head for its logicalId. */
+export function isActiveLedgerStatus(status: ClaimReviewStatus): boolean {
+  return (
+    status !== 'Superseded' &&
+    status !== 'Rejected' &&
+    status !== 'Accepted'
+  );
+}
+
+/** Resolve logicalId with fallback for fixtures that omit it. */
+export function entryLogicalId(entry: LedgerEntry): string {
+  return entry.logicalId ?? logicalIdFor(entry.specialistId, entry.finding);
+}
+
 function emptyHistory(
   status: ClaimReviewStatus,
   atVersion: number,
@@ -33,9 +96,13 @@ export function createLedgerEntry(input: {
   contributionId: string;
   atVersion: number;
   revisionOf?: string;
+  logicalId?: string;
 }): LedgerEntry {
+  const logicalId =
+    input.logicalId ?? logicalIdFor(input.specialistId, input.finding);
   return {
     findingId: input.finding.id,
+    logicalId,
     finding: input.finding,
     status: 'Proposed',
     specialistId: input.specialistId,
@@ -182,10 +249,28 @@ export function markRevised(
   contributionId: string,
   specialistId: string,
   atVersion: number,
+  occupiedIds?: ReadonlySet<string>,
 ): LedgerEntry {
+  const logicalId = entryLogicalId(prior);
+  // Prefer caller id when unique; otherwise mint the next version id.
+  let findingId = revisedFinding.id;
+  const taken = (id: string) =>
+    id === prior.findingId || Boolean(occupiedIds?.has(id));
+  if (taken(findingId)) {
+    findingId = nextVersionedFindingId(logicalId, prior.findingId);
+    while (taken(findingId)) {
+      findingId = nextVersionedFindingId(logicalId, findingId);
+    }
+  }
+  const finding: ProposedFinding =
+    findingId === revisedFinding.id
+      ? revisedFinding
+      : { ...revisedFinding, id: findingId };
+
   return {
-    findingId: revisedFinding.id,
-    finding: revisedFinding,
+    findingId,
+    logicalId,
+    finding,
     status: 'Revised',
     specialistId,
     contributionId,

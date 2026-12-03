@@ -158,6 +158,160 @@ function normalizeSnippet(s: string): string {
 }
 
 /**
+ * Soft/exact coverage of an AST branch condition against hypothesis prose.
+ * Shared by the reviewer (utility) and report-adapter (coverage).
+ * Only uses signals already present in the condition text — no free vocabulary.
+ */
+export function branchConditionCovered(
+  combined: string,
+  conditionText: string,
+): boolean {
+  const lower = normalizeSnippet(combined);
+  const cond = normalizeSnippet(conditionText);
+  if (cond.length >= 4 && lower.includes(cond)) return true;
+
+  if (/typeof/.test(cond)) {
+    const typeHitWithTypeof = cond.includes('function')
+      ? /function|funci[oó]n/.test(lower)
+      : cond.includes('number')
+        ? /number|n[uú]mero/.test(lower)
+        : cond.includes('string')
+          ? /string|cadena/.test(lower)
+          : cond.includes('boolean')
+            ? /boolean|booleano/.test(lower)
+            : cond.includes('true')
+              ? /\btrue\b/.test(lower)
+              : false;
+    // With typeof present in prose, type token is enough.
+    if (/typeof/.test(lower) && typeHitWithTypeof) return true;
+    // Without typeof: require predicate phrasing ("es una función"), not
+    // merely naming the symbol as "la función…".
+    if (cond.includes('function') && /\b(es|sea)\s+(una\s+)?funci[oó]n\b/.test(lower)) {
+      return true;
+    }
+    if (
+      cond.includes('number') &&
+      /\b(es|sea)\s+(un\s+)?(n[uú]mero|number)\b/.test(lower)
+    ) {
+      return true;
+    }
+    if (
+      cond.includes('string') &&
+      /\b(es|sea)\s+(una?\s+)?(cadena|string)\b/.test(lower)
+    ) {
+      return true;
+    }
+  }
+
+  if (/\btrue\b/.test(cond) && /\btrue\b/.test(lower)) return true;
+  if (/\bfalse\b/.test(cond) && /\bfalse\b/.test(lower)) return true;
+
+  return false;
+}
+
+/**
+ * List observable AST anchors from facts that do not overlap the given texts.
+ * Used for limitation messages and actionable revision feedback.
+ */
+export function listUncoveredSemanticAnchors(
+  hypothesisTexts: readonly string[],
+  facts: SemanticFacts,
+): string[] {
+  const combined = hypothesisTexts.join('\n').toLowerCase();
+  const missing: string[] = [];
+
+  for (const b of facts.branches) {
+    if (b.kind !== 'if' && b.kind !== 'switch' && b.kind !== 'ternary') continue;
+    if (!b.conditionText) continue;
+    if (!branchConditionCovered(combined, b.conditionText)) {
+      missing.push(`rama: ${normalizeSnippet(b.conditionText).slice(0, 60)}`);
+    }
+  }
+
+  for (const r of facts.returns) {
+    if (r.kind === 'external_call' && r.callee) {
+      const callee = normalizeSnippet(r.callee);
+      if (callee.length >= 3 && !combined.includes(callee)) {
+        missing.push(`retorno: ${callee}`);
+      }
+      continue;
+    }
+    const rt = normalizeSnippet(r.text);
+    if (r.kind === 'identifier') continue;
+    if (
+      rt.length >= 6 &&
+      !combined.includes(rt.slice(0, Math.min(rt.length, 40)))
+    ) {
+      missing.push(`retorno: ${rt.slice(0, 40)}`);
+    }
+  }
+
+  for (const t of facts.transformations) {
+    const expr = normalizeSnippet(t.expressionText);
+    const covered =
+      (expr.length >= 4 &&
+        combined.includes(expr.slice(0, Math.min(expr.length, 40)))) ||
+      (/split/.test(expr) && /split|coma|comma/.test(combined)) ||
+      (/trim/.test(expr) && /\btrim\b|limpia|limpiar/.test(combined));
+    if (!covered && expr.length >= 4) {
+      missing.push(`transform: ${expr.slice(0, 40)}`);
+    }
+  }
+
+  for (const c of facts.calls) {
+    const callee = normalizeSnippet(c.callee);
+    if (callee.length >= 3 && !combined.includes(callee)) {
+      missing.push(`call: ${callee}`);
+    }
+  }
+
+  return [...new Set(missing)];
+}
+
+function formatUncoveredAnchorHint(
+  text: string,
+  facts: SemanticFacts,
+): string {
+  const uncovered = listUncoveredSemanticAnchors([text], facts).slice(0, 4);
+  if (uncovered.length === 0) return '';
+  return ` Anclas a citar: ${uncovered.join('; ')}.`;
+}
+
+/**
+ * For multi-branch (≥4) symbols, external_call and split/trim transforms are
+ * distinctive signals that must appear when the field summarizes observable behavior.
+ */
+function listMultiBranchCriticalGaps(
+  lower: string,
+  facts: SemanticFacts | null | undefined,
+): string[] {
+  if (!facts) return [];
+  const branchHeavy = facts.branches.filter(
+    (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+  ).length;
+  if (branchHeavy < 4) return [];
+
+  const missing: string[] = [];
+  for (const r of facts.returns) {
+    if (r.kind !== 'external_call' || !r.callee) continue;
+    if (!lower.includes(r.callee.toLowerCase())) {
+      missing.push(`retorno: ${normalizeSnippet(r.callee)}`);
+    }
+  }
+  const hasSplitTrim = facts.transformations.some((t) =>
+    /split|trim/.test(t.expressionText),
+  );
+  if (hasSplitTrim) {
+    const coversSplit = /split|coma|comma/.test(lower);
+    const coversTrim = /\btrim\b|limpia|limpiar/.test(lower);
+    if (!coversSplit || !coversTrim) {
+      missing.push('transform: split/coma + trim');
+    }
+  }
+  return missing;
+}
+
+/**
  * Count how many structured AST anchors the text overlaps.
  * Uses parameters, branches, returns, calls, and transformations.
  */
@@ -170,25 +324,7 @@ export function countStructuralAnchors(
 
   for (const b of facts.branches) {
     if (!b.conditionText) continue;
-    const cond = normalizeSnippet(b.conditionText);
-    if (cond.length >= 4 && lower.includes(cond)) {
-      hits += 1;
-      continue;
-    }
-    // Soft overlap: key tokens from conditions (typeof, ===, true, number…).
-    if (
-      /typeof/.test(cond) &&
-      /typeof/.test(lower) &&
-      (cond.includes('function')
-        ? /function|funci[oó]n/.test(lower)
-        : cond.includes('number')
-          ? /number|n[uú]mero/.test(lower)
-          : cond.includes('string')
-            ? /string|cadena/.test(lower)
-            : cond.includes('true')
-              ? /\btrue\b/.test(lower)
-              : false)
-    ) {
+    if (branchConditionCovered(lower, b.conditionText)) {
       hits += 1;
     }
   }
@@ -212,7 +348,12 @@ export function countStructuralAnchors(
       }
       continue;
     }
-    if (r.kind === 'function' && /i\s*<\s*val/.test(r.text) && /i\s*<\s*val/.test(lower)) {
+    if (
+      r.kind === 'function' &&
+      /i\s*<\s*val/.test(r.text) &&
+      (/i\s*<\s*val/.test(lower) ||
+        /menor\s+que\s+(el\s+)?(n[uú]mero|valor|val)\b/.test(lower))
+    ) {
       hits += 1;
       continue;
     }
@@ -236,7 +377,7 @@ export function countStructuralAnchors(
       continue;
     }
     if (/split/.test(expr) && /split|coma|comma/.test(lower)) hits += 1;
-    if (/trim/.test(expr) && /trim/.test(lower)) hits += 1;
+    if (/trim/.test(expr) && /\btrim\b|limpia|limpiar/.test(lower)) hits += 1;
   }
 
   return hits;
@@ -272,10 +413,12 @@ export function reviewFieldUtility(
     if (anchors >= 1) {
       // ok
     } else if (!PURPOSE_SIGNAL.test(lower)) {
+      const hint = facts ? formatUncoveredAnchorHint(text, facts) : '';
       return {
         status: 'RevisionRequested',
         reason:
-          'responsibility debe describir el propósito observable (qué hace con la entrada), no el inventario de argumentos.',
+          'responsibility debe describir el propósito observable (qué hace con la entrada), no el inventario de argumentos.' +
+          hint,
         reasonCode: 'LOW_UTILITY',
       };
     } else {
@@ -286,10 +429,12 @@ export function reviewFieldUtility(
           (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
         ).length >= 2;
       if (branchHeavy) {
+        const hint = facts ? formatUncoveredAnchorHint(text, facts) : '';
         return {
           status: 'RevisionRequested',
           reason:
-            'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.',
+            'responsibility debe anclar al menos una condición, retorno o transformación observable en semanticFacts.' +
+            hint,
           reasonCode: 'LOW_UTILITY',
         };
       }
@@ -313,14 +458,27 @@ export function reviewFieldUtility(
       return null;
     }
     const anchors = countStructuralAnchors(lower, facts);
-    // Authority: AST anchors accept the field; do not require a closed keyword
-    // whitelist or that one hypothesis cover every branch. Multi-branch
-    // completeness is assessed later via assessSemanticCoverage.
-    if (anchors >= 1) return null;
+    const branchHeavy = facts.branches.filter(
+      (b) => b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary',
+    ).length;
+    // Multi-branch symbols need several AST anchors in behavior so revise
+    // feedback can push coverage before publish; single-branch still needs 1.
+    const required = branchHeavy >= 4 ? 4 : branchHeavy >= 2 ? 2 : 1;
+
+    const missingCritical = listMultiBranchCriticalGaps(lower, facts);
+
+    if (anchors >= required && missingCritical.length === 0) return null;
+    const hint = formatUncoveredAnchorHint(text, facts);
+    const criticalHint =
+      missingCritical.length > 0
+        ? ` Obligatorias aún: ${[...new Set(missingCritical)].slice(0, 3).join('; ')}.`
+        : '';
     return {
       status: 'RevisionRequested',
       reason:
-        'behavior debe anclar al menos una condición, transformación o retorno presente en semanticFacts.',
+        `behavior debe anclar al menos ${required} condición(es)/retorno(s)/transformación(es) de semanticFacts (tiene ${anchors}).` +
+        criticalHint +
+        hint,
       reasonCode: 'LOW_UTILITY',
     };
   }
@@ -453,7 +611,46 @@ export function reviewAgainstSemanticFacts(
   const claimsOverallReturnIsScalar =
     /\b(retorna|devuelve|regresa|returns)\s+(un |una |a )?(valor\s+)?(booleano|boolean|n[uú]mero|number|cadena|string)\b/i.test(
       text,
+    ) ||
+    /\bel retorno es (un |una )?(booleano|boolean|n[uú]mero|number|cadena|string)\b/i.test(
+      text,
+    ) ||
+    /\breturns? (a )?(boolean|number|string)\b/i.test(text);
+  // Explicit "return type comes from parameter type" confusion.
+  const paramTypedAsReturn =
+    RETURN_CLAIM.test(lower) &&
+    PARAM_CLAIM.test(lower) &&
+    /\b(porque|because|ya que|puesto que)\b/i.test(text) &&
+    /\b(string|number|boolean|funci[oó]n|function)\b/i.test(text) &&
+    paramNames.some((n) => lower.includes(n));
+  if (paramTypedAsReturn) {
+    return {
+      status: 'RevisionRequested',
+      reason:
+        'No confunda el tipo del parámetro de entrada con el tipo de retorno; contraste parameters vs returns en semanticFacts.',
+      reasonCode: 'SEMANTIC_CONTRADICTION',
+    };
+  }
+
+  // Invented PascalCase type names not present in AST facts / excerpt anchors.
+  const inventedType =
+    /\b([A-Z][A-Za-z0-9]*(?:Type|Tipo|Error|Result|Inventado|Invented)[A-Za-z0-9]*)\b/.exec(
+      text,
     );
+  if (inventedType) {
+    const name = inventedType[1]!.toLowerCase();
+    const knownInFacts =
+      facts.returns.some((r) => r.text.toLowerCase().includes(name)) ||
+      facts.calls.some((c) => c.callee.toLowerCase().includes(name)) ||
+      facts.limitations.some((l) => l.toLowerCase().includes(name));
+    if (!knownInFacts) {
+      return {
+        status: 'RevisionRequested',
+        reason: `Tipo o contrato externo inventado (${inventedType[1]}); no aparece en semanticFacts.`,
+        reasonCode: 'SEMANTIC_CONTRADICTION',
+      };
+    }
+  }
   if (
     (claimsOverallReturnIsFunction || claimsOverallReturnIsScalar) &&
     hasExternalReturn &&

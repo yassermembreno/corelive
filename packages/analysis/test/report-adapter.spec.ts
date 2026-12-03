@@ -457,3 +457,231 @@ describe('adaptContextToInferred', () => {
     expect(gap?.message).toMatch(/Anclas AST no cubiertas/);
   });
 });
+
+describe('T6 report adapter selection and reconciliation', () => {
+  it('publishes only the accepted current version, not historical supersessions', () => {
+    const seed = seedFromFixture();
+    const ctx = createReasoningContext({
+      executionId: 't6-head',
+      snapshotId: 'snap_explain',
+      observedFacts: seed.observedFacts,
+      evidenceRegistry: seed.evidenceRegistry,
+      budget: resolveLimits(),
+    });
+    ctx.getMutable().hypotheses.push(
+      {
+        findingId: 'h1',
+        finding: {
+          kind: 'hypothesis',
+          id: 'h1',
+          field: 'behavior',
+          text: 'Version historica incorrecta que no debe publicarse nunca.',
+          evidenceRefs: [seed.nodeEvidenceId],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'Superseded',
+        specialistId: 'code',
+        contributionId: 'c1',
+        history: [{ status: 'Superseded', atVersion: 1 }],
+        reviewRounds: 1,
+      },
+      {
+        findingId: 'h2',
+        finding: {
+          kind: 'hypothesis',
+          id: 'h2',
+          field: 'behavior',
+          text: 'Si la entrada es truthy retorna x; si no, retorna 0 con ramas observables.',
+          evidenceRefs: [seed.nodeEvidenceId],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'Accepted',
+        specialistId: 'code',
+        contributionId: 'c2',
+        history: [{ status: 'Accepted', atVersion: 2 }],
+        reviewRounds: 1,
+        revisionOf: 'h1',
+      },
+    );
+
+    const adapted = adaptContextToInferred(ctx, {
+      rationale: null,
+      authorizedIds: {
+        nodeIds: new Set(seed.authorizedIds.nodeIds),
+        edgeIds: new Set(seed.authorizedIds.edgeIds),
+        evidenceIds: new Set(seed.authorizedIds.evidenceIds),
+      },
+      authorizedRelations: seed.authorizedRelations.map((r) => ({
+        ...r,
+        type: r.type as EdgeType,
+      })),
+    });
+
+    expect(adapted.inferred?.behavior?.text).toContain('truthy');
+    expect(adapted.inferred?.behavior?.text).not.toContain('historica');
+  });
+
+  it('distinguishes inferred null, partial, and complete publication', () => {
+    const seed = seedFromFixture();
+    const empty = createReasoningContext({
+      executionId: 't6-null',
+      snapshotId: 'snap_explain',
+      observedFacts: seed.observedFacts,
+      evidenceRegistry: seed.evidenceRegistry,
+      budget: resolveLimits(),
+    });
+    const nullAdapt = adaptContextToInferred(empty, {
+      rationale: null,
+      authorizedIds: {
+        nodeIds: new Set(seed.authorizedIds.nodeIds),
+        edgeIds: new Set(seed.authorizedIds.edgeIds),
+        evidenceIds: new Set(seed.authorizedIds.evidenceIds),
+      },
+      authorizedRelations: seed.authorizedRelations.map((r) => ({
+        ...r,
+        type: r.type as EdgeType,
+      })),
+    });
+    expect(nullAdapt.inferred).toBeNull();
+
+    const partial = createReasoningContext({
+      executionId: 't6-partial',
+      snapshotId: 'snap_explain',
+      observedFacts: seed.observedFacts,
+      evidenceRegistry: seed.evidenceRegistry,
+      analysisSeed: {
+        operation: 'explain',
+        symbol: 'gamma',
+        rationale: null,
+        promptPayload: {},
+        authorizedRelations: seed.authorizedRelations,
+        authorizedIds: seed.authorizedIds,
+        nameById: {},
+        untrustedSource: null,
+        semanticFacts: {
+          symbolId: 'gamma',
+          sourceRange: { filePath: 'src/gamma.ts', startLine: 1 },
+          parameters: [{ name: 'x' }],
+          branches: [
+            {
+              kind: 'if',
+              conditionText: 'x',
+              startLine: 1,
+              endLine: 1,
+            },
+            {
+              kind: 'if',
+              conditionText: '!x',
+              startLine: 2,
+              endLine: 2,
+            },
+          ],
+          returns: [
+            { kind: 'identifier', text: 'x', startLine: 1, endLine: 1 },
+            { kind: 'literal', text: '0', startLine: 2, endLine: 2 },
+          ],
+          calls: [],
+          transformations: [],
+          limitations: [],
+        },
+      },
+      budget: resolveLimits(),
+    });
+    partial.getMutable().hypotheses.push({
+      findingId: 'beh',
+      finding: {
+        kind: 'hypothesis',
+        id: 'beh',
+        field: 'behavior',
+        text: 'Si x es truthy retorna x; en caso contrario retorna 0.',
+        evidenceRefs: [seed.nodeEvidenceId],
+        epistemicStatus: 'hypothesis',
+      },
+      status: 'Accepted',
+      specialistId: 'code',
+      contributionId: 'c',
+      history: [{ status: 'Accepted', atVersion: 1 }],
+      reviewRounds: 0,
+    });
+    const partialAdapt = adaptContextToInferred(partial, {
+      rationale: null,
+      authorizedIds: {
+        nodeIds: new Set(seed.authorizedIds.nodeIds),
+        edgeIds: new Set(seed.authorizedIds.edgeIds),
+        evidenceIds: new Set(seed.authorizedIds.evidenceIds),
+      },
+      authorizedRelations: seed.authorizedRelations.map((r) => ({
+        ...r,
+        type: r.type as EdgeType,
+      })),
+    });
+    expect(partialAdapt.inferred).not.toBeNull();
+    expect(
+      partialAdapt.limitations.some((l) => l.code === 'INSUFFICIENT_COVERAGE'),
+    ).toBe(true);
+  });
+
+  it('reconciles acceptedHypotheses with published fields or explicit omission', () => {
+    const seed = seedFromFixture();
+    const ctx = createReasoningContext({
+      executionId: 't6-reconcile',
+      snapshotId: 'snap_explain',
+      observedFacts: seed.observedFacts,
+      evidenceRegistry: seed.evidenceRegistry,
+      budget: resolveLimits(),
+    });
+    ctx.getMutable().hypotheses.push(
+      {
+        findingId: 'beh',
+        finding: {
+          kind: 'hypothesis',
+          id: 'beh',
+          field: 'behavior',
+          text: 'Si x es truthy retorna x; si no retorna 0 con evidencia.',
+          evidenceRefs: [seed.nodeEvidenceId],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'Accepted',
+        specialistId: 'code',
+        contributionId: 'c1',
+        history: [{ status: 'Accepted', atVersion: 1 }],
+        reviewRounds: 0,
+      },
+      {
+        findingId: 'internal',
+        finding: {
+          kind: 'hypothesis',
+          id: 'internal',
+          field: 'custom' as 'behavior',
+          text: 'Hallazgo interno aceptado que no mapea a AnalysisReport.',
+          evidenceRefs: [seed.nodeEvidenceId],
+          epistemicStatus: 'hypothesis',
+        },
+        status: 'Accepted',
+        specialistId: 'code',
+        contributionId: 'c2',
+        history: [{ status: 'Accepted', atVersion: 1 }],
+        reviewRounds: 0,
+      },
+    );
+
+    const adapted = adaptContextToInferred(ctx, {
+      rationale: null,
+      authorizedIds: {
+        nodeIds: new Set(seed.authorizedIds.nodeIds),
+        edgeIds: new Set(seed.authorizedIds.edgeIds),
+        evidenceIds: new Set(seed.authorizedIds.evidenceIds),
+      },
+      authorizedRelations: seed.authorizedRelations.map((r) => ({
+        ...r,
+        type: r.type as EdgeType,
+      })),
+    });
+
+    expect(adapted.ledgerSummary.acceptedHypotheses).toBe(2);
+    expect(adapted.inferred?.behavior).not.toBeNull();
+    expect(
+      adapted.limitations.some((l) => l.code === 'INTERNAL_FINDINGS_OMITTED'),
+    ).toBe(true);
+  });
+});

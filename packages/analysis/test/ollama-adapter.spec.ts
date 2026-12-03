@@ -83,6 +83,22 @@ describe('OllamaAdapter', () => {
     );
   });
 
+  it('forwards CORELIVE_OLLAMA_TEMPERATURE into the request body', async () => {
+    process.env.CORELIVE_OLLAMA_TEMPERATURE = '0.2';
+    globalThis.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ message: { content: '{"ok":true}' } }),
+    });
+
+    const adapter = new OllamaAdapter({ host: 'http://test', model: 'm1' });
+    await adapter.complete(baseRequest);
+
+    const body = JSON.parse(
+      (fetch as unknown as ReturnType<typeof vi.fn>).mock.calls[0][1].body as string,
+    );
+    expect(body.options).toEqual({ temperature: 0.2 });
+  });
+
   it('falls back to adapter model when response omits model', async () => {
     globalThis.fetch = vi.fn().mockResolvedValue({
       ok: true,

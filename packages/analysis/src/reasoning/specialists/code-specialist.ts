@@ -13,6 +13,7 @@ import type {
   Specialist,
   SpecialistTask,
 } from '../specialist-registry.js';
+import { nextVersionedFindingId } from '../reasoning-ledger.js';
 import type {
   AgentContribution,
   HypothesisFinding,
@@ -27,6 +28,59 @@ const promptsRoot = join(here, '../../../prompts', PROMPT_VERSION);
 
 function loadPrompt(name: string): string {
   return readFileSync(join(promptsRoot, name), 'utf8');
+}
+
+/** Compact deterministic checklist so small models cite AST anchors. */
+export function formatSemanticFactsChecklist(facts: SemanticFacts): string {
+  const lines: string[] = ['Checklist de anclas AST (menciona en el texto en español; no copies el excerpt):'];
+  if (facts.parameters.length > 0) {
+    lines.push(
+      `- Parámetros: ${facts.parameters.map((p) => p.name).join(', ')}`,
+    );
+  }
+  const branchConds = facts.branches
+    .filter(
+      (b) =>
+        (b.kind === 'if' || b.kind === 'switch' || b.kind === 'ternary') &&
+        b.conditionText,
+    )
+    .map((b) => b.conditionText!)
+    .slice(0, 6);
+  if (branchConds.length > 0) {
+    lines.push(
+      branchConds.length >= 2
+        ? '- Condiciones de rama (OBLIGATORIO: behavior menciona CADA una, en español):'
+        : '- Condiciones de rama a citar:',
+    );
+    for (const c of branchConds) {
+      lines.push(`  - ${c}`);
+    }
+  }
+  const returnBits = facts.returns.slice(0, 6).map((r) => {
+    if (r.kind === 'external_call' && r.callee) {
+      return `external_call ${r.callee} (OBLIGATORIO nombrar + incertidumbre)`;
+    }
+    return `${r.kind}: ${r.text.slice(0, 60)}`;
+  });
+  if (returnBits.length > 0) {
+    lines.push('- Retornos observables:');
+    for (const r of returnBits) {
+      lines.push(`  - ${r}`);
+    }
+  }
+  const calls = facts.calls.map((c) => c.callee).slice(0, 4);
+  if (calls.length > 0) {
+    lines.push(`- Llamadas: ${calls.join(', ')}`);
+  }
+  const transforms = facts.transformations
+    .map((t) => t.expressionText.slice(0, 50))
+    .slice(0, 3);
+  if (transforms.length > 0) {
+    lines.push(
+      `- Transformaciones (OBLIGATORIO si hay split/trim): ${transforms.join('; ')}`,
+    );
+  }
+  return lines.join('\n');
 }
 
 /**
@@ -81,6 +135,10 @@ export class CodeSpecialist implements Specialist {
         ? `\n\nFeedback del revisor (corrige específicamente; no repitas la respuesta anterior):\n${task.feedback}${priorSnippet}`
         : '';
 
+    const checklist = seed.semanticFacts
+      ? formatSemanticFactsChecklist(seed.semanticFacts)
+      : '';
+
     const userPrompt = [
       this.codePrompt,
       '',
@@ -89,6 +147,7 @@ export class CodeSpecialist implements Specialist {
       seed.semanticFacts
         ? `\nSemanticFacts (contraste obligatorio parámetros≠retornos):\n${JSON.stringify(seed.semanticFacts)}`
         : '',
+      checklist ? `\n${checklist}` : '',
       feedbackBlock,
       '',
       'Code specialist constraints:',
@@ -98,9 +157,11 @@ export class CodeSpecialist implements Specialist {
       '- Cite only authorized evidence ids.',
       '- Keep functional statements as hypotheses.',
       '- Write hypothesis text in Spanish.',
+      '- Prioritize the AST anchor checklist: name the listed branch conditions and returns in the hypothesis text.',
       '- Contrast semanticFacts.parameters vs .returns vs .branches; no input/return confusion.',
       '- responsibility: concrete functional purpose, not an argument inventory.',
       '- behavior: synthesize important AST branches/returns; do not merely say it receives a parameter.',
+      '- For multi-branch symbols, behavior MUST cover every listed branch plus split/trim and external_call when present.',
       '- Distinguish the main function return from nested/external dependency results.',
       '- participation: null when no justified interaction/relation exists.',
       '- Do not invent undemonstrated return types for external calls.',
@@ -110,7 +171,8 @@ export class CodeSpecialist implements Specialist {
       const response = await this.model.complete({
         system: this.system,
         prompt: userPrompt,
-        timeoutMs: 30_000,
+        timeoutMs:
+          Number(process.env.CORELIVE_MODEL_TIMEOUT_MS) || 90_000,
       });
       const estimatedTokens =
         (response.promptTokens ?? estimateTokensFromText(userPrompt)) +
@@ -138,6 +200,7 @@ export class CodeSpecialist implements Specialist {
         seed.authorizedIds.nodeIds,
         excerpt,
         seed.semanticFacts ?? null,
+        context,
       );
 
       // Identical revise text is not a useful substitution.
@@ -211,6 +274,7 @@ export class CodeSpecialist implements Specialist {
     nodeIds: string[],
     _excerpt: string | null,
     _semanticFacts: SemanticFacts | null,
+    context: ReadonlySharedReasoningContext,
   ): HypothesisFinding[] {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
       return [];
@@ -219,19 +283,37 @@ export class CodeSpecialist implements Specialist {
     const allowed = new Set([...evidenceIds, ...nodeIds]);
     const findings: HypothesisFinding[] = [];
 
+    const targetEntry =
+      task.kind === 'revise_finding' && task.targetFindingId
+        ? context.hypotheses.find((h) => h.findingId === task.targetFindingId)
+        : undefined;
+    const targetField =
+      targetEntry?.finding.kind === 'hypothesis'
+        ? targetEntry.finding.field
+        : undefined;
+
     const takeHypo = (
       field: HypothesisFinding['field'],
       value: unknown,
       idSuffix: string,
     ) => {
-      const findingId = `code-${idSuffix}`;
-      // On revise_finding, only emit the targeted field — attaching revisesId of
-      // the target to sibling fields would supersede the wrong ledger row.
+      const logicalId = `code-${idSuffix}`;
+      // On revise_finding, only emit the targeted field — match by logical
+      // field, not by version id equality (ids are unique per revision).
       if (
         task.kind === 'revise_finding' &&
         task.targetFindingId != null &&
-        task.targetFindingId !== findingId
+        targetField != null &&
+        field !== targetField
       ) {
+        return;
+      }
+      if (
+        task.kind === 'revise_finding' &&
+        task.targetFindingId != null &&
+        targetField == null
+      ) {
+        // Target missing or not a hypothesis — skip emission.
         return;
       }
       // Explicit null is intentional (e.g. participation: null).
@@ -249,6 +331,10 @@ export class CodeSpecialist implements Specialist {
             (r): r is string => typeof r === 'string' && allowed.has(r),
           )
         : [];
+      const findingId =
+        task.kind === 'revise_finding' && task.targetFindingId
+          ? nextVersionedFindingId(logicalId, task.targetFindingId)
+          : nextVersionedFindingId(logicalId);
       findings.push({
         kind: 'hypothesis',
         id: findingId,

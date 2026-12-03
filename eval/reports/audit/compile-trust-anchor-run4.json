@@ -1,0 +1,44 @@
+{
+  "suite": "compile-trust-agentic",
+  "status": "failed",
+  "generatedAt": "2026-12-02T22:12:57.245Z",
+  "latencyMs": 7247.842875,
+  "metrics": {
+    "jsonValid": true,
+    "rubricPass": false,
+    "rubricFailures": [
+      "Missing required signal (function-input returns same function); saw 2 texts",
+      "Missing required signal (number input creates function evaluating i < val); saw 2 texts",
+      "Missing required signal (string input splits on commas and trims); saw 2 texts",
+      "Missing required signal (final case delegates to proxyaddr.compile without inventing its contract); saw 2 texts"
+    ],
+    "trivialPublished": false,
+    "coverageLimited": false,
+    "honestPartial": false,
+    "inferredPresent": true,
+    "modelUsed": true,
+    "finishReason": "complete",
+    "publishedTexts": [
+      "Verificar si el valor de entrada es una función, una verdad o un número y realizar el correspondiente tratamiento",
+      "Si el valor es un número, devuelve una función que devuelve un valor menor que el número; si es una función, devuelve la función; si es true, devuelve una función que devuelve true"
+    ]
+  },
+  "limitations": [
+    {
+      "code": "PATH_NOT_FAILURE",
+      "message": "A dependency path shows structural reachability, not a confirmed production failure."
+    },
+    {
+      "code": "TEST_EVIDENCE_UNAVAILABLE",
+      "message": "Graphify 0.9.16 did not emit test-path CALLS in the coverage study; TestEvidenceTool is postponed."
+    },
+    {
+      "code": "RATIONALE_ABSENT",
+      "message": "No explicit documentary rationale found. Motivation cannot be determined from the symbol name."
+    },
+    {
+      "code": "TOKENS_ESTIMATED",
+      "message": "Token usage includes estimates; measured prompt/completion tokens were not always available"
+    }
+  ]
+}
